@@ -30,7 +30,10 @@ internal static class Installation
         }
         if (OperatingSystem.IsWindows())
             foreach (var site in sites.Where(s => s.Deployment is not null && Directory.Exists(to.Site(s.Deployment.Folder))))
-                InstalledService.GiveAccess(to.Site(site.Deployment!.Folder), new SecurityIdentifier(SiteAccount.WindowsSid(site.ApplicationPool)), write: true);
+            {
+                InstalledService.Show(Path.GetDirectoryName(to.Site(site.Deployment!.Folder))!);
+                InstalledService.GiveAccess(to.Site(site.Deployment.Folder), new SecurityIdentifier(SiteAccount.WindowsSid(site.ApplicationPool)), write: true);
+            }
 
         foreach (var site in sites.Where(s => s.Type != SiteType.Proxy && s.Deployment is null))
         {
@@ -72,6 +75,7 @@ internal static class Installation
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         foreach (var (identity, rights) in new[] { (system, FileSystemRights.FullControl), (administrators, FileSystemRights.FullControl), (manager, FileSystemRights.ReadAndExecute) })
             security.AddAccessRule(new(identity, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        security.AddAccessRule(InstalledService.MayBeSeen);
         if (directory.Exists) directory.SetAccessControl(security);
         else directory.Create(security);
     }

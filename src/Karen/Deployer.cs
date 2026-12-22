@@ -228,6 +228,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         if (OperatingSystem.IsWindows() && build is not null && app is not null)
         {
             // The folders above only let administrators and the server in.
+            foreach (var above in new[] { Path.GetDirectoryName(Home(folder))!, Home(folder), Path.GetDirectoryName(locations.Site(folder))! }) InstalledService.Show(above);
             InstalledService.GiveAccess(Work(folder), new(build.Identity), write: true);
             InstalledService.GiveAccess(Path.Combine(Work(folder), "releases"), new(app.Identity), write: false);
             InstalledService.GiveAccess(locations.Site(folder), new(app.Identity), write: true);

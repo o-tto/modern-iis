@@ -74,7 +74,7 @@ version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
 if [ "${OS:-}" = Windows_NT ]; then
   powershell -NoProfile -Command "\$p = New-Object IO.Pipes.NamedPipeClientStream '.', '$pipe'; \$p.Connect(5000); \$b = [Text.Encoding]::ASCII.GetBytes(\"POST /sites/4/deploy HTTP/1.1\`r\`nHost: karen\`r\`nModernIIS-Version: $version\`r\`nContent-Length: 0\`r\`nConnection: close\`r\`n\`r\`n\"); \$p.Write(\$b, 0, \$b.Length); (New-Object IO.StreamReader \$p).ReadToEnd()" | head -1
 else curl -fsS -X POST -H "ModernIIS-Version: $version" --unix-socket /run/modern-iis/karen.sock http://karen/sites/4/deploy; fi
-for _ in $(seq 1 180); do curl -fs --max-time 3 http://127.0.0.1:8027/user >/dev/null && break; sleep 1; done
+for _ in $(seq 1 180); do curl -fs --max-time 3 http://127.0.0.1:8027/user >/dev/null && break; grep -q "Error .*Ashby" "$installed"/logs/*.log && break; sleep 1; done
 curl -fs --max-time 5 http://127.0.0.1:8027/user || { cat "$installed"/logs/*.log "$installed"/deployments/built/*.log; exit 1; }
 echo; echo "ok: built from its source, and running"
 ask 8027 read no $(path "$apps/shop/secret.txt")

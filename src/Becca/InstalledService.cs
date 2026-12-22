@@ -66,6 +66,23 @@ public static class InstalledService
         directory.SetAccessControl(security);
     }
 
+    /// <summary>
+    /// Lets the accounts of sites see that this folder is there, but not what is in it.
+    /// Tools such as git and Node look at every folder above the one they work in.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public static FileSystemAccessRule MayBeSeen { get; } = new(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+        FileSystemRights.ReadAttributes | FileSystemRights.Traverse | FileSystemRights.Synchronize, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow);
+
+    [SupportedOSPlatform("windows")]
+    public static void Show(string folder)
+    {
+        var directory = new DirectoryInfo(folder);
+        var security = directory.GetAccessControl(AccessControlSections.Access);
+        security.AddAccessRule(MayBeSeen);
+        directory.SetAccessControl(security);
+    }
+
     private static IEnumerable<string> FoldersAbove(string folder)
     {
         for (var above = Path.GetDirectoryName(folder); above is not null; above = Path.GetDirectoryName(above)) yield return above;
