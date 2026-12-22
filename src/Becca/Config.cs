@@ -184,8 +184,8 @@ public sealed record PoolConfig
     }
 }
 
-/// <summary>Local certificates are made on this machine and only trusted where you install its authority.</summary>
-public enum CertificateSource { Local, LetsEncrypt }
+/// <summary>Local certificates are made on this machine and only trusted where you install its authority. Imported ones come from a file and are not renewed.</summary>
+public enum CertificateSource { Local, LetsEncrypt, Imported }
 
 /// <summary>What a certificate is for. The keys are kept apart from the configuration.</summary>
 public sealed record CertificateConfig

@@ -41,7 +41,8 @@ public static class InstalledService
     }
 
     /// <summary>Apps may write in their own folder, for example a database. Static files only have to be read.</summary>
-    private static bool HoldsApp(string folder) => Directory.EnumerateFiles(folder, "*.runtimeconfig.json").Any();
+    private static bool HoldsApp(string folder) => Directory.EnumerateFiles(folder, "*.runtimeconfig.json").Any()
+        || new[] { "package.json", "server.js", "requirements.txt", "app.py", "main.py" }.Any(f => File.Exists(Path.Combine(folder, f)));
 
     [SupportedOSPlatform("windows")]
     private static FileSystemRights Rights(bool write) => write ? FileSystemRights.Modify : FileSystemRights.ReadAndExecute;

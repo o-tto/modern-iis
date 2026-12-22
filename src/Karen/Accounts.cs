@@ -8,12 +8,13 @@ namespace ModernIIS.Karen;
 
 /// <param name="Uid">Linux only, like the groups.</param>
 /// <param name="Shared">The group of all sites, for the account of a site.</param>
-internal sealed record Account(string Name, uint Uid = 0, uint Gid = 0, uint? Shared = null)
+/// <param name="BuiltIn">One of the two accounts that Windows has for services.</param>
+internal sealed record Account(string Name, uint Uid = 0, uint Gid = 0, uint? Shared = null, bool BuiltIn = false)
 {
     /// <summary>What file permissions know the account by.</summary>
-    public string Identity => OperatingSystem.IsWindows() ? SiteAccount.WindowsSid(Name) : Name;
+    public string Identity => !OperatingSystem.IsWindows() ? Name : BuiltIn ? (Name == "LocalService" ? "S-1-5-19" : "S-1-5-20") : SiteAccount.WindowsSid(Name);
     /// <summary>What a person knows it by.</summary>
-    public string Title => OperatingSystem.IsWindows() ? $@"{SiteAccount.WindowsDomain}\{Name}" : Name;
+    public string Title => !OperatingSystem.IsWindows() ? Name : $@"{(BuiltIn ? "NT AUTHORITY" : SiteAccount.WindowsDomain)}\{Name}";
 }
 
 /// <summary>
@@ -58,8 +59,19 @@ internal sealed class Accounts
     /// <summary>The account of one site. Null when Karen has no right to make accounts.</summary>
     public Account? For(string pool) => !_separate ? null : OperatingSystem.IsWindows() ? Ensure(pool) : Ensure(SiteAccount.LinuxName(pool)) with { Shared = FindGid(SiteAccount.LinuxGroup) };
 
+    /// <summary>The user that was chosen for this pool, or else its own account.</summary>
+    public Account? Of(PoolConfig pool)
+    {
+        if (!_separate || pool.RunAs == "") return For(pool.Name);
+        if (OperatingSystem.IsWindows()) return new(pool.RunAs, BuiltIn: true);
+        var user = Find(pool.RunAs) ?? throw new InvalidOperationException($"There is no user '{pool.RunAs}' on this machine.");
+        // A mistake in a website would otherwise be a mistake with all rights.
+        return user.Uid == 0 || user.Name == Proxy?.Name || user.Name == Build?.Name ? throw new InvalidOperationException($"A site cannot run as '{pool.RunAs}'.") : user;
+    }
+
     /// <summary>What the manager shows. Does not make the account.</summary>
-    public string TitleFor(string pool) => !_separate ? Environment.UserName : new Account(OperatingSystem.IsWindows() ? pool : SiteAccount.LinuxName(pool)).Title;
+    public string TitleFor(PoolConfig pool) => _separate && pool.RunAs != "" ? pool.RunAs : TitleFor(pool.Name);
+    private string TitleFor(string pool) => !_separate ? Environment.UserName : new Account(OperatingSystem.IsWindows() ? pool : SiteAccount.LinuxName(pool)).Title;
 
     private Account Ensure(string name)
     {

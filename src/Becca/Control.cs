@@ -50,6 +50,8 @@ public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Bin
     DeploymentConfig? Deployment = null, string ForwardTo = "", string ForwardAuthority = "");
 /// <param name="Warning">Set when the site was saved but its folder does not hold an app that can run.</param>
 public sealed record SaveResult(int SiteId, string? Warning);
+/// <param name="File">A .pfx or .p12 file, or a PEM file with the key in it.</param>
+public sealed record ImportedFile(byte[] File, string Password);
 public sealed record NewCertificate(CertificateSource Source, IReadOnlyList<string> Hosts);
 public sealed record GitHubToken(string Token);
 public sealed record HistoryItem(string Id, DateTimeOffset Time, string Description);
@@ -99,6 +101,8 @@ public sealed class ControlClient : IDisposable
 
     /// <summary>Returns the name. An existing certificate for the same names is used again.</summary>
     public Task<string> AddCertificateAsync(NewCertificate certificate) => Send<string>(HttpMethod.Post, "certificates", certificate);
+    /// <summary>Returns the name. A certificate for the same names that was imported before is replaced.</summary>
+    public Task<string> ImportCertificateAsync(ImportedFile file) => Send<string>(HttpMethod.Post, "certificates/import", file);
     public Task RemoveCertificateAsync(string name) => Send<object>(HttpMethod.Delete, $"certificates/{Uri.EscapeDataString(name)}");
     public Task RenewCertificateAsync(string name) => Send<object>(HttpMethod.Post, $"certificates/{Uri.EscapeDataString(name)}/renew");
     public Task UpdateLetsEncryptAsync(LetsEncryptConfig settings) => Send<object>(HttpMethod.Put, "letsencrypt", settings);

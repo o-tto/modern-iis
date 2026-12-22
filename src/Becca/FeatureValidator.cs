@@ -23,6 +23,8 @@ public static partial class ConfigValidator
         if (pool.IdleMinutes is < 0 or > 10080) errors.Add($"{name}: the idle time must be between 0 and 10080 minutes.");
         if (pool.StartCommand.Any(char.IsControl)) errors.Add($"{name}: the start command must be on one line.");
         if (pool.RunAs.Length > 256 || pool.RunAs.Any(c => char.IsControl(c) || c is '"' or ':' or '/')) errors.Add($"{name}: '{pool.RunAs}' is not the name of a user.");
+        else if (pool.RunAs != "" && OperatingSystem.IsWindows() && pool.RunAs is not ("NetworkService" or "LocalService")) errors.Add($"{name}: on Windows, a site runs as its own user, as NetworkService or as LocalService.");
+        else if (pool.RunAs == "root") errors.Add($"{name}: a site cannot run as root.");
     }
 
     private static void CheckFeatures(SiteConfig site, ServerConfig config, List<string> errors)
@@ -62,6 +64,7 @@ public static partial class ConfigValidator
             if (extension.Length < 2 || extension[0] != '.' || extension[1..].Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) || !System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(type, out _)) errors.Add($"{name}: '{extension} {type}' is not a file type. Use something like .glb model/gltf-binary.");
         foreach (var (status, file) in site.ErrorPages)
             if (status is not (403 or 404 or 429 or 502 or 503 or 504) || !Path.IsPathFullyQualified(file)) errors.Add($"{name}: an error page needs status 403, 404, 429, 502, 503 or 504 and the full path of a file.");
+        if (site.Deployment is not null && config.ApplicationPools.FirstOrDefault(p => p.Name.Equals(site.ApplicationPool, StringComparison.OrdinalIgnoreCase)) is { RunAs: not "" }) errors.Add($"{name} is built from a repository, so it always runs as its own user.");
         if (site.TestOf is { } original && (original == site.Id || config.Sites.All(s => s.Id != original))) errors.Add($"{name} is a test version of a site that does not exist.");
     }
 

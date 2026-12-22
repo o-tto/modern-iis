@@ -59,6 +59,7 @@ internal sealed class CertificateManager(CertificateFiles files, EventLog events
                 // A restart must not start the count again, because Let's Encrypt blocks those who keep trying.
                 if (files.ReadText(id + ".retry")?.Split(' ') is [var failures, var next] && int.TryParse(failures, out entry.Failures) && long.TryParse(next, out var seconds)) entry.NextTry = DateTimeOffset.FromUnixTimeSeconds(seconds);
             }
+            else if (certificate.Source == CertificateSource.Imported) Look(entry);
             else if (entry.IsDue) IssueLocal(entry);
             _entries[certificate.Name] = entry;
         }
@@ -68,11 +69,28 @@ internal sealed class CertificateManager(CertificateFiles files, EventLog events
     public void Renew(string name)
     {
         var entry = _entries.GetValueOrDefault(name) ?? throw new ConfigException($"Certificate '{name}' does not exist.");
+        if (entry.Config.Source == CertificateSource.Imported) throw new ConfigException("This certificate came from a file. Import the new file to renew it.");
         if (entry.Config.Source == CertificateSource.Local) { IssueLocal(entry); _ = publish(); return; }
         entry.NextTry = default;
         entry.Issued = entry.Expires = null; // due now; the old one stays in use until the new one is here
         entry.Problem = "Waiting for Let's Encrypt.";
         _wake.Release();
+    }
+
+    /// <summary>Keeps the file, before the configuration mentions it.</summary>
+    public void Import(CertificateConfig config, IssuedCertificate certificate)
+    {
+        files.Save(CertificateFiles.IdOf(config, new()), certificate);
+        if (_entries.GetValueOrDefault(config.Name) is { } known) { Use(known, certificate); Look(known); }
+    }
+
+    private void Look(Entry entry)
+    {
+        var problem = entry.Expires is not { } end ? "The file of this certificate is gone. Import it again."
+            : DateTimeOffset.Now > end ? "This certificate has expired. Import a new one."
+            : DateTimeOffset.Now > end.AddDays(-21) ? $"This certificate expires on {end:yyyy-MM-dd}. Import a new one before that day." : null;
+        if (problem is not null && problem != entry.Problem) events.Warn(Source, $"'{entry.Config.Name}': {problem}");
+        entry.Problem = problem;
     }
 
     private static void Use(Entry entry, IssuedCertificate certificate)
@@ -106,7 +124,8 @@ internal sealed class CertificateManager(CertificateFiles files, EventLog events
     {
         while (!_stop.IsCancellationRequested)
         {
-            foreach (var entry in _entries.Values.Where(e => e.IsDue && e.NextTry <= DateTimeOffset.Now).ToList())
+            foreach (var entry in _entries.Values.Where(e => e.Config.Source == CertificateSource.Imported)) Look(entry);
+            foreach (var entry in _entries.Values.Where(e => e.Config.Source != CertificateSource.Imported && e.IsDue && e.NextTry <= DateTimeOffset.Now).ToList())
             {
                 if (_stop.IsCancellationRequested) return;
                 if (entry.Config.Source == CertificateSource.Local) { IssueLocal(entry); entry.NextTry = DateTimeOffset.Now.AddHours(1); await publish(); }

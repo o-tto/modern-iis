@@ -16,7 +16,7 @@ internal static unsafe class WindowsAccount
         var parts = account.Split('\\');
         // LocalSystem has these rights, but they have to be switched on.
         foreach (var right in new[] { "SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege", "SeBackupPrivilege", "SeRestorePrivilege" }) SwitchOn(right);
-        if (!LogonUserExExW(parts[1], parts[0], null, Service, VirtualAccount, 0, out var token, 0, 0, 0, 0)) throw Problem($"cannot sign in as '{account}'");
+        if (!LogonUserExExW(parts[1], parts[0], null, Service, parts[0] == "NT AUTHORITY" ? 0 : VirtualAccount, 0, out var token, 0, 0, 0, 0)) throw Problem($"cannot sign in as '{account}'");
         fixed (char* name = parts[1])
         {
             // The app gets its own folders for temporary files and keys, such as those of login cookies.

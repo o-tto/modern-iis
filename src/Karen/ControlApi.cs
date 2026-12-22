@@ -98,6 +98,7 @@ internal static class ControlApi
         app.MapPost("/accounts", ([Microsoft.AspNetCore.Mvc.FromBody] string pool) => Results.Json(supervisor.AccountFor(pool)));
         app.MapPost("/pools/{name}/{action}", (string name, string action) => supervisor.PoolActionAsync(name, action));
         app.MapPost("/certificates", async (NewCertificate certificate) => Results.Json(await supervisor.AddCertificateAsync(certificate)));
+        app.MapPost("/certificates/import", async (ImportedFile file) => Results.Json(await supervisor.ImportCertificateAsync(file)));
         app.MapDelete("/certificates/{name}", (string name) => supervisor.RemoveCertificateAsync(name));
         app.MapPost("/certificates/{name}/renew", (string name) => supervisor.RenewCertificate(name));
         app.MapPut("/letsencrypt", (LetsEncryptConfig settings) => supervisor.UpdateLetsEncryptAsync(settings));

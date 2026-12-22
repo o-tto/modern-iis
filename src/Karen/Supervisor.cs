@@ -183,7 +183,9 @@ internal sealed class Supervisor : IHostedService
     }
 
     private static bool NeedsNewProcess(SiteConfig oldSite, PoolConfig oldPool, SiteConfig site, PoolConfig pool) =>
-        (oldSite.PhysicalPath, oldSite.Type, oldSite.SinglePageApp, Pool.HttpsPort(oldSite)) != (site.PhysicalPath, site.Type, site.SinglePageApp, Pool.HttpsPort(site))
+        (oldSite.PhysicalPath, oldSite.Type, oldSite.SinglePageApp, Pool.HttpsPort(oldSite), oldSite.Files.StartPage, oldSite.Files.Browse, oldPool.StartCommand, oldPool.RunAs)
+            != (site.PhysicalPath, site.Type, site.SinglePageApp, Pool.HttpsPort(site), site.Files.StartPage, site.Files.Browse, pool.StartCommand, pool.RunAs)
+        || !oldSite.Files.Types.OrderBy(t => t.Key).SequenceEqual(site.Files.Types.OrderBy(t => t.Key))
         || oldPool.Environment.Count != pool.Environment.Count || oldPool.Environment.Any(e => pool.Environment.GetValueOrDefault(e.Key) != e.Value);
 
     private PoolConfig PoolOf(SiteConfig site) => _store.Current.ApplicationPools.First(p => p.Name.Equals(site.ApplicationPool, StringComparison.OrdinalIgnoreCase));
@@ -326,6 +328,7 @@ internal sealed class Supervisor : IHostedService
     public string AccountFor(string pool)
     {
         ConfigValidator.ThrowIfInvalid(new() { ApplicationPools = [new() { Name = pool }] });
+        if (_pools.TryGetValue(pool, out var known) && known.Config.RunAs != "") return Accounts.Of(known.Config)?.Identity ?? "";
         return Accounts.For(pool)?.Identity ?? "";
     }
 
@@ -349,7 +352,7 @@ internal sealed class Supervisor : IHostedService
         var swapping = await ChangeAsync(config =>
         {
             if (config.Sites.FirstOrDefault(s => s.Id == id) is not { } site) throw new DeploymentException("The site was removed.");
-            var type = kind == "app" ? SiteType.App : SiteType.Static;
+            var type = kind switch { "app" => SiteType.App, "node" => SiteType.Node, "python" => SiteType.Python, _ => SiteType.Static };
             var pool = FindPool(site.ApplicationPool);
             // Front-end routes are switched on when the type is discovered. After that it is the choice of the user.
             if (type != site.Type)
@@ -367,12 +370,35 @@ internal sealed class Supervisor : IHostedService
 
     public Task<string> AddCertificateAsync(NewCertificate request) => ChangeAsync(async config =>
     {
+        if (request.Source == CertificateSource.Imported) throw new ConfigException("Import the file of this certificate.");
         IReadOnlyList<string> hosts = [.. request.Hosts.Select(h => h.Trim().ToLowerInvariant()).Where(h => h != "").Distinct()];
         if (config.Certificates.FirstOrDefault(c => c.Source == request.Source && c.Hosts.Order().SequenceEqual(hosts.Order())) is { } same) return same.Name;
         var label = request.Source == CertificateSource.Local ? "local" : "Let's Encrypt";
         var title = $"{hosts.FirstOrDefault()} ({label})";
         for (var i = 2; config.Certificates.Any(c => c.Name.Equals(title, StringComparison.OrdinalIgnoreCase)); i++) title = $"{hosts[0]} ({label} {i})";
         await ApplyAsync(config with { Certificates = [.. config.Certificates, new() { Name = title, Source = request.Source, Hosts = hosts }] }, $"Added certificate '{title}'");
+        return title;
+    });
+
+    public Task<string> ImportCertificateAsync(ImportedFile file) => ChangeAsync(async config =>
+    {
+        IssuedCertificate certificate;
+        try { certificate = IssuedCertificate.FromFile(file.File, file.Password); } catch (CertificateException e) { throw new ConfigException(e.Message); }
+        var hosts = certificate.Hosts();
+        if (hosts.Count == 0) throw new ConfigException("The certificate does not say for which host names it is.");
+        using (var read = certificate.Read()) if (read.NotAfter < DateTime.Now) throw new ConfigException($"This certificate expired on {read.NotAfter:yyyy-MM-dd}.");
+        if (config.Certificates.FirstOrDefault(c => c.Source == CertificateSource.Imported && c.Hosts.Order().SequenceEqual(hosts.Order())) is { } same)
+        {
+            _certificates.Import(same, certificate);
+            await PublishAsync();
+            Events.Info("Abby", $"Replaced certificate '{same.Name}' with the one from a file.");
+            return same.Name;
+        }
+        var title = $"{hosts[0]} (imported)";
+        for (var i = 2; config.Certificates.Any(c => c.Name.Equals(title, StringComparison.OrdinalIgnoreCase)); i++) title = $"{hosts[0]} (imported {i})";
+        var added = new CertificateConfig { Name = title, Source = CertificateSource.Imported, Hosts = hosts };
+        _certificates.Import(added, certificate);
+        await ApplyAsync(config with { Certificates = [.. config.Certificates, added] }, $"Imported certificate '{title}'");
         return title;
     });
 
@@ -427,7 +453,7 @@ internal sealed class Supervisor : IHostedService
             catch (Exception e) when (e is System.Net.Sockets.SocketException or OperationCanceledException)
             { return $"{target.Host} does not answer on port {target.Port}: {(e is OperationCanceledException ? "no reaction within 3 seconds" : e.Message)}. Visitors get an error until it does."; }
         }
-        try { return AppLocator.Find(site).Warning; }
+        try { return AppLocator.Find(site, null).Warning; }
         catch (AppNotFoundException e) { return e.Message; }
     }
 

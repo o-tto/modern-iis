@@ -17,13 +17,91 @@ internal static class AppLocator
     /// <summary>A folder with a page but without an app is a static site.</summary>
     public static SiteType Guess(string folder)
     {
-        try { return !HoldsApp(folder) && File.Exists(Path.Combine(folder, "index.html")) ? SiteType.Static : SiteType.App; }
+        try
+        {
+            bool Has(string name) => File.Exists(Path.Combine(folder, name));
+            if (HoldsApp(folder)) return SiteType.App;
+            if (Has("server.js") || Has("package.json") && StartOf(folder) is not null) return SiteType.Node;
+            if (Has("requirements.txt") || Has("app.py") || Has("main.py")) return SiteType.Python;
+            return Has("index.html") ? SiteType.Static : SiteType.App;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return SiteType.App; }
     }
 
     private static bool HoldsApp(string folder) => Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*" + RuntimeConfig).Any();
 
-    public static AppCommand Find(SiteConfig site) => site.Type == SiteType.Static ? FindStatic(site) : FindApp(site.PhysicalPath);
+    public static AppCommand Find(SiteConfig site, PoolConfig? pool) => site.Type switch
+    {
+        SiteType.Static => FindStatic(site),
+        SiteType.Node => FindNode(site.PhysicalPath, pool?.StartCommand ?? ""),
+        SiteType.Python => FindPython(site.PhysicalPath, pool?.StartCommand ?? ""),
+        _ => FindApp(site.PhysicalPath),
+    };
+
+    private static AppCommand FindNode(string folder, string start)
+    {
+        if (!Directory.Exists(folder)) throw new AppNotFoundException($"The folder {folder} does not exist or cannot be opened.");
+        var program = Search("node", [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs")]) ?? throw new AppNotFoundException("The app needs Node.js, which is not installed on this machine. Install it with Components.");
+        if (start == "") start = StartOf(folder) ?? new[] { "server.js", "index.js", "app.js" }.FirstOrDefault(f => File.Exists(Path.Combine(folder, f))) ?? throw new AppNotFoundException($"There is no server.js in {folder}, and package.json has no start script with node. Enter the start command in Advanced Settings.");
+        return new(program, WithoutProgram(start, "node"), new Dictionary<string, string> { ["NODE_ENV"] = "production", ["HOST"] = "127.0.0.1" }, "",
+            File.Exists(Path.Combine(folder, "package.json")) && !Directory.Exists(Path.Combine(folder, "node_modules")) ? $"There is no node_modules in {folder}. Run \"npm install\" there if the app needs packages." : null);
+    }
+
+    private static AppCommand FindPython(string folder, string start)
+    {
+        if (!Directory.Exists(folder)) throw new AppNotFoundException($"The folder {folder} does not exist or cannot be opened.");
+        // An environment inside the folder has the packages of the app.
+        var own = new[] { ".venv", "venv" }.Select(v => Path.Combine(folder, v, OperatingSystem.IsWindows() ? @"Scripts\python.exe" : "bin/python")).FirstOrDefault(File.Exists);
+        var program = own ?? (OperatingSystem.IsWindows() ? Search("python", []) : Search("python3", [])) ?? throw new AppNotFoundException("The app needs Python, which is not installed for all users of this machine.");
+        if (start == "") start = new[] { "app.py", "main.py", "server.py" }.FirstOrDefault(f => File.Exists(Path.Combine(folder, f))) ?? throw new AppNotFoundException($"There is no app.py or main.py in {folder}. Enter the start command in Advanced Settings.");
+        var environment = new Dictionary<string, string> { ["PYTHONUNBUFFERED"] = "1", ["HOST"] = "127.0.0.1" };
+        if (Directory.Exists(Path.Combine(folder, Packages))) environment["PYTHONPATH"] = Path.Combine(folder, Packages);
+        return new(program, WithoutProgram(start, "python"), environment, "");
+    }
+
+    /// <summary>Where a build from a repository puts the packages of a Python app.</summary>
+    private const string Packages = "python_packages";
+
+    /// <summary>The start script of package.json, when that is simply node with a file.</summary>
+    private static string? StartOf(string folder)
+    {
+        try
+        {
+            using var package = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "package.json")));
+            return package.RootElement.TryGetProperty("scripts", out var scripts) && scripts.TryGetProperty("start", out var start) && start.GetString() is { } text && text.StartsWith("node ", StringComparison.Ordinal) && !text.Any(c => c is '&' or '|' or ';') ? text : null;
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? Search(string name, string[] more)
+    {
+        var file = name + (OperatingSystem.IsWindows() ? ".exe" : "");
+        // The shop of Windows puts a python.exe there that only opens the shop.
+        return (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Concat(more).Where(d => Path.IsPathFullyQualified(d) && !d.Contains(@"\WindowsApps", StringComparison.OrdinalIgnoreCase)).Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
+    }
+
+    private static List<string> WithoutProgram(string command, string program)
+    {
+        var parts = Split(command);
+        if (parts.Count > 1 && Path.GetFileNameWithoutExtension(parts[0]) is var first && (first.Equals(program, StringComparison.OrdinalIgnoreCase) || first.Equals(program + "3", StringComparison.OrdinalIgnoreCase))) parts.RemoveAt(0);
+        return parts;
+    }
+
+    /// <summary>Takes a command apart at its spaces, except between double quotes.</summary>
+    public static List<string> Split(string command)
+    {
+        List<string> parts = [];
+        var current = new System.Text.StringBuilder();
+        bool quoted = false, any = false;
+        foreach (var c in command)
+        {
+            if (c == '"') { quoted = !quoted; any = true; }
+            else if (c == ' ' && !quoted) { if (any) parts.Add(current.ToString()); current.Clear(); any = false; }
+            else { current.Append(c); any = true; }
+        }
+        if (any) parts.Add(current.ToString());
+        return parts;
+    }
 
     private static AppCommand FindStatic(SiteConfig site)
     {
@@ -33,8 +111,11 @@ internal static class AppLocator
         if (HoldsApp(folder)) throw new AppNotFoundException($"{folder} holds a .NET app. Change the type of the site to .NET app, or choose the wwwroot folder inside it.");
         var environment = new Dictionary<string, string>();
         if (site.SinglePageApp) environment["ATTICUS_SINGLE_PAGE"] = "1";
+        if (site.Files.Browse) environment["ATTICUS_BROWSE"] = "1";
+        environment["ATTICUS_START_PAGE"] = site.Files.StartPage;
+        if (site.Files.Types.Count > 0) environment["ATTICUS_TYPES"] = JsonSerializer.Serialize(site.Files.Types);
         return new(ChildProcess.Sibling("Atticus"), [], environment, ChildProcess.OwnRuntime,
-            File.Exists(Path.Combine(folder, "index.html")) ? null : $"There is no index.html in {folder}, so the start page of the site is empty.");
+            site.Files.Browse || File.Exists(Path.Combine(folder, site.Files.StartPage)) ? null : $"There is no {site.Files.StartPage} in {folder}, so the start page of the site is empty.");
     }
 
     private static AppCommand FindApp(string folder)

@@ -11,6 +11,55 @@ public sealed record IssuedCertificate(string ChainPem, string KeyPem)
     /// <summary>The certificate itself, without its key.</summary>
     public X509Certificate2 Read() => X509Certificate2.CreateFromPem(ChainPem);
 
+    /// <summary>The names that a certificate from a file is for.</summary>
+    public IReadOnlyList<string> Hosts()
+    {
+        using var read = Read();
+        var names = read.Extensions.OfType<X509SubjectAlternativeNameExtension>().SelectMany(e => e.EnumerateDnsNames().Concat(e.EnumerateIPAddresses().Select(a => a.ToString()))).ToList();
+        if (names.Count == 0 && read.GetNameInfo(X509NameType.DnsName, forIssuer: false) is { Length: > 0 } name) names.Add(name);
+        return [.. names.Select(n => n.ToLowerInvariant()).Distinct()];
+    }
+
+    /// <summary>Reads a .pfx file, or a PEM file that also holds the key.</summary>
+    public static IssuedCertificate FromFile(byte[] file, string password)
+    {
+        var text = Encoding.UTF8.GetString(file);
+        if (text.Contains("-----BEGIN CERTIFICATE", StringComparison.Ordinal))
+        {
+            try
+            {
+                var pem = new X509Certificate2Collection();
+                pem.ImportFromPem(text);
+                using var leaf = text.Contains("ENCRYPTED PRIVATE KEY", StringComparison.Ordinal) ? X509Certificate2.CreateFromEncryptedPem(text, text, password) : X509Certificate2.CreateFromPem(text, text);
+                return From(leaf, pem);
+            }
+            catch (Exception e) when (e is CryptographicException or ArgumentException) { throw new CertificateException("The file needs the certificate and its private key together, and the right password if the key has one."); }
+        }
+        X509Certificate2Collection all;
+        try { all = X509CertificateLoader.LoadPkcs12Collection(file, password, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet); }
+        catch (CryptographicException) { throw new CertificateException("The file cannot be opened. Check the password, and that it is a .pfx or .pem file."); }
+        return all.FirstOrDefault(c => c.HasPrivateKey) is { } own ? From(own, all) : throw new CertificateException("The file does not hold the private key of the certificate.");
+    }
+
+    private static IssuedCertificate From(X509Certificate2 leaf, X509Certificate2Collection all)
+    {
+        using var key = (AsymmetricAlgorithm?)leaf.GetRSAPrivateKey() ?? leaf.GetECDsaPrivateKey() ?? throw new CertificateException("Only certificates with an RSA or ECDSA key can be used.");
+        byte[] plain;
+        try { plain = key.ExportPkcs8PrivateKey(); }
+        catch (CryptographicException)
+        {
+            // Windows gives some keys away only when they are encrypted.
+            var once = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+            var hidden = key.ExportEncryptedPkcs8PrivateKey(once, new(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 1));
+            using AsymmetricAlgorithm copy = key is RSA ? RSA.Create() : ECDsa.Create();
+            copy.ImportEncryptedPkcs8PrivateKey(once, hidden, out _);
+            plain = copy.ExportPkcs8PrivateKey();
+        }
+        var chain = new StringBuilder(leaf.ExportCertificatePem());
+        foreach (var other in all.Where(c => c.Thumbprint != leaf.Thumbprint)) chain.Append('\n').Append(other.ExportCertificatePem());
+        return new(chain.ToString(), PemEncoding.WriteString("PRIVATE KEY", plain));
+    }
+
     public string ToPfx()
     {
         using var leaf = X509Certificate2.CreateFromPem(ChainPem, KeyPem);
@@ -39,6 +88,7 @@ public sealed class CertificateFiles
     {
         var text = $"{config.Source}|{string.Join(',', config.Hosts.Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal))}";
         if (config.Source == CertificateSource.LetsEncrypt) text += "|" + settings.Directory;
+        if (config.Source == CertificateSource.Imported) text += "|" + config.Name;
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32].ToLowerInvariant();
     }
 

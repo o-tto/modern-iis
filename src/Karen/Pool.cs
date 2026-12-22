@@ -73,7 +73,7 @@ internal sealed class Pool
         var process = _current;
         int failures;
         lock (_failures) failures = _failures.Count;
-        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config.Name), State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
+        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config), State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
     }
 
     private async Task RunAsync()
@@ -216,9 +216,10 @@ internal sealed class Pool
         int port;
         try
         {
-            var command = AppLocator.Find(Site);
+            var command = AppLocator.Find(Site, Config);
             port = FreePort();
-            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.For(Config.Name));
+            command = command with { Arguments = [.. command.Arguments.Select(a => a.Replace("{port}", port.ToString()))] };
+            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.Of(Config));
         }
         catch (Exception e)
         {
@@ -313,7 +314,7 @@ internal sealed class Pool
     {
         var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         // With an own account, Hank starts from the variables of that account.
-        if (OperatingSystem.IsWindows() && _supervisor.Accounts.For(Config.Name) is null)
+        if (OperatingSystem.IsWindows() && _supervisor.Accounts.Of(Config) is null)
         {
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) environment[(string)entry.Key] = (string?)entry.Value ?? "";
             foreach (var name in environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)).ToList()) environment.Remove(name);
@@ -332,6 +333,7 @@ internal sealed class Pool
         environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
         // A line "Urls" in appsettings.json goes before ASPNETCORE_URLS, and this goes before that line.
         environment["URLS"] = $"http://127.0.0.1:{port}";
+        environment["PORT"] = port.ToString(); // what Node.js and Python apps look at
         // For apps that call UseHttpsRedirection themselves.
         if (HttpsPort(Site) is { } https) environment.TryAdd("ASPNETCORE_HTTPS_PORT", https.ToString());
         environment.TryAdd("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true");
