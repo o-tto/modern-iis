@@ -1,0 +1,30 @@
+using System.Text.RegularExpressions;
+
+namespace ModernIIS.Tests;
+
+/// <summary>Reads the source, because the manager itself needs a screen.</summary>
+public sealed partial class HelpTests
+{
+    private static readonly string Manager = Path.GetFullPath(Path.Combine(TestServer.SampleApp, "../../../../../src/Rath"));
+
+    [GeneratedRegex(@"^## .+ \{#([a-z-]+)\}$", RegexOptions.Multiline)] private static partial Regex Section();
+    [GeneratedRegex(@"\]\(([^)]+)\)")] private static partial Regex Link();
+    [GeneratedRegex(@"""([a-z]+(?:-[a-z]+)*#[a-z-]+)""")] private static partial Regex Topic();
+    [GeneratedRegex(@"help: ""([a-z-]+)""|Help\.Open\(""([a-z-]+)""\)|, ""([a-z-]+)""\),\r?$", RegexOptions.Multiline)] private static partial Regex Article();
+
+    [Fact]
+    public void Every_help_icon_and_link_leads_somewhere()
+    {
+        var articles = Directory.GetFiles(Path.Combine(Manager, "Help"), "*.md").ToDictionary(f => Path.GetFileNameWithoutExtension(f), f => File.ReadAllText(f).ReplaceLineEndings("\n"));
+        var known = articles.SelectMany(a => Section().Matches(a.Value).Select(m => $"{a.Key}#{m.Groups[1].Value}").Prepend(a.Key)).ToHashSet();
+        var code = Directory.GetFiles(Manager, "*.cs").ToDictionary(f => Path.GetFileName(f), File.ReadAllText);
+        var used = articles.SelectMany(a => Link().Matches(a.Value).Select(m => (From: a.Key, To: m.Groups[1].Value)))
+            .Concat(code.SelectMany(c => Topic().Matches(c.Value).Select(m => (From: c.Key, To: m.Groups[1].Value))))
+            .Concat(code.SelectMany(c => Article().Matches(c.Value).Select(m => (From: c.Key, To: m.Groups.Values.Skip(1).First(g => g.Success).Value)))).ToList();
+
+        Assert.True(used.Count > 80, $"Only {used.Count} references were found, so this test no longer sees them.");
+        Assert.DoesNotContain(used, u => !known.Contains(u.To));
+        // An article that is not in the contents would never be found by anybody.
+        Assert.All(articles.Keys, id => Assert.Contains($"\"{id}\"", code["Help.cs"].Split("];")[0]));
+    }
+}

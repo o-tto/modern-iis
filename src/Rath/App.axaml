@@ -43,6 +43,17 @@
       <Setter Property="Opacity" Value="0.45" />
     </Style>
 
+    <!-- The question mark next to a field -->
+    <Style Selector="Button.help">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="1" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.help:pointerover">
+      <Setter Property="Opacity" Value="0.75" />
+    </Style>
+
     <!-- Round navigation buttons -->
     <Style Selector="Button.nav">
       <Setter Property="Width" Value="25" />

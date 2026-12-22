@@ -28,6 +28,8 @@ Your settings are safe during an update:
 
 **Remove:** choose **Remove Modern IIS...** under **Components** or in the **File** menu, use the apps in the settings of Windows, or open `uninstall.cmd` (Windows) or `uninstall.sh` (Linux) in the installation folder. Sites and settings stay on the computer.
 
+**Help:** press F1, or choose the blue question mark next to a field, page or window. The help is inside the program, so it also works without internet. Its articles are in `src/Rath/Help`.
+
 Good to know:
 
 - Every site runs as its own user, which cannot open your files. The manager asks to give it access to the folder of each new site. Apps may write in their folder; static sites are only read.

@@ -13,7 +13,8 @@ internal abstract class Dialog : Window
 {
     private readonly Button _ok;
 
-    protected Dialog(string title, double width, bool canCancel = true, string ok = "OK")
+    /// <param name="help">The help topic of this window, for the question mark at the bottom and F1.</param>
+    protected Dialog(string title, double width, bool canCancel = true, string ok = "OK", string? help = null)
     {
         Title = title;
         Width = width;
@@ -33,15 +34,22 @@ internal abstract class Dialog : Window
         else _ok.IsCancel = true;
         Opened += (_, _) => { Activate(); if (FocusManager?.GetFocusedElement() is null) _ok.Focus(); }; // or Enter would do nothing
         Buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        Buttons.Margin = new Thickness(12, 4, 12, 12);
+        _bottom = new DockPanel { Margin = new Thickness(12, 4, 12, 12), Children = { Buttons } };
+        if (help is null) return;
+        _bottom.Children.Insert(0, Help.Icon(help, 18).DockTo(Dock.Left));
+        this.WithF1(() => help);
     }
+
+    private readonly DockPanel _bottom;
 
     protected StackPanel Buttons { get; }
 
     protected void SetBody(Control body)
     {
         var margin = new Border { Child = body, Padding = new Thickness(12) };
-        Content = Ui.Column(0, margin, Buttons);
+        // On a small screen the fields scroll, and the buttons stay in sight.
+        var height = Screens.Primary is { } screen ? screen.WorkingArea.Height / screen.Scaling : 700;
+        Content = Ui.Column(0, new ScrollViewer { Content = margin, MaxHeight = Math.Max(300, height - 90) }, _bottom);
     }
 
     protected virtual Task SaveAsync() => Task.CompletedTask;
@@ -108,7 +116,7 @@ internal sealed class BindingFields : StackPanel
         ];
         _certificate.ItemsSource = choices;
         _certificate.SelectedItem = choices.FirstOrDefault(c => c.New is null && c.Name.Equals(binding.Certificate, StringComparison.OrdinalIgnoreCase)) ?? choices[1];
-        var secure = Ui.Labeled("SSL certificate:", _certificate);
+        var secure = Ui.Field("SSL certificate:", _certificate, "bindings#certificate", "Proves to visitors that this is the right website. Let's Encrypt is for public domain names; a local certificate is for testing and private networks.");
 
         _type.SelectedItem = binding.Protocol;
         secure.IsVisible = binding.Protocol == "https";
@@ -118,9 +126,10 @@ internal sealed class BindingFields : StackPanel
             secure.IsVisible = https;
             if (_port.Text == (https ? "80" : "443")) _port.Text = https ? "443" : "80";
         };
-        Children.Add(Ui.Row(Ui.Labeled("Type:", _type), Ui.Labeled("IP address:", _address), Ui.Labeled("Port:", _port)));
-        Children.Add(Ui.Labeled("Host name:", _host));
-        Children.Add(Ui.Text("Example: www.contoso.com or *.contoso.com", color: "#555555"));
+        Children.Add(Ui.Column(3,
+            Ui.Row(Ui.Field("Type:", _type, "bindings#type"), Ui.Field("IP address:", _address, "bindings#address"), Ui.Field("Port:", _port, "bindings#port")),
+            Ui.Note("Normal ports are 80 for http and 443 for https. Keep All Unassigned to listen on every address of this computer.")));
+        Children.Add(Ui.Field("Host name:", _host, "bindings#host", "The name that visitors type, such as www.contoso.com or *.contoso.com. Leave it empty to answer to every name."));
         Children.Add(secure);
     }
 
@@ -155,7 +164,7 @@ internal sealed class LetsEncryptDialog : Dialog
     private readonly TextBox _email, _port;
     private readonly CheckBox _accept;
 
-    public LetsEncryptDialog(ControlClient control, LetsEncryptConfig settings) : base("Let's Encrypt Settings", 480)
+    public LetsEncryptDialog(ControlClient control, LetsEncryptConfig settings) : base("Let's Encrypt Settings", 480, help: "certificates#settings")
     {
         (_control, _settings) = (control, settings);
         _email = new() { Text = settings.Email };
@@ -165,8 +174,8 @@ internal sealed class LetsEncryptDialog : Dialog
         terms.Click += (_, _) => _ = Launcher.LaunchUriAsync(new Uri("https://letsencrypt.org/repository/"));
         SetBody(Ui.Column(10,
             Ui.Text("Let's Encrypt gives free certificates for public domain names. It checks the domain by visiting it on port 80, so the domain must point to this machine and port 80 must be reachable from the internet. Certificates are renewed automatically."),
-            Ui.Labeled("E-mail address (optional):", _email),
-            Ui.Labeled("Port on this machine that receives port 80 (normally 80):", _port),
+            Ui.Field("E-mail address (optional):", _email, "certificates#settings", "The contact address of your account at Let's Encrypt. Nobody else gets it."),
+            Ui.Field("Port on this computer:", _port, "certificates#settings", "Where visits to port 80 arrive. Keep 80, unless your router sends its port 80 to another port of this computer."),
             terms, _accept));
     }
 
@@ -187,12 +196,16 @@ internal sealed class NewCertificateDialog : Dialog
     private readonly CertificateSource _source;
     private readonly TextBox _hosts = new() { AcceptsReturn = true, Height = 80 };
 
-    public NewCertificateDialog(ControlClient control, CertificateSource source) : base(source == CertificateSource.Local ? "Create Local Certificate" : "Create Let's Encrypt Certificate", 440)
+    public NewCertificateDialog(ControlClient control, CertificateSource source) : base(source == CertificateSource.Local ? "Create Local Certificate" : "Create Let's Encrypt Certificate", 440, help: "certificates#kinds")
     {
         (_control, _source) = (control, source);
-        SetBody(Ui.Column(8, Ui.Labeled("Host names, one per line:", _hosts), Ui.Text(source == CertificateSource.Local
-            ? "For development and private networks. Browsers only trust it after you choose Trust Local Certificates."
-            : "For public domain names that point to this machine.", color: "#555555")));
+        SetBody(Ui.Column(10,
+            Ui.Text(source == CertificateSource.Local
+                ? "A local certificate is for testing and private networks. Browsers only trust it after you choose Trust Local Certificates."
+                : "A Let's Encrypt certificate is for public domain names that lead to this server. Every browser trusts it."),
+            Ui.Field("Host names, one per line:", _hosts, "certificates#hosts", source == CertificateSource.Local
+                ? "Every name that visitors use for the website, such as shop.local, *.example.com or 192.168.1.10."
+                : "Every name that visitors use for the website, such as example.com and www.example.com.")));
         Opened += (_, _) => _hosts.Focus();
     }
 
@@ -239,7 +252,7 @@ internal sealed class PathField : Grid
 
     private async Task BrowseAsync()
     {
-        var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new() { Title = "Select the folder of the published app" });
+        var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new() { Title = "Select the folder of the website" });
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) _path.Text = path;
     }
 }
@@ -257,8 +270,9 @@ internal sealed class RepositoryFields : StackPanel
         _branch = new() { Text = start.Branch, PlaceholderText = "default branch", Width = 170 };
         _project = new() { Text = start.Project, PlaceholderText = "found automatically", Width = 230 };
         Spacing = 6;
-        Children.Add(Ui.Labeled("Repository on GitHub, or the address of another one:", _repository));
-        Children.Add(Ui.Row(Ui.Labeled("Branch:", _branch), Ui.Labeled("Project file or folder:", _project)));
+        Children.Add(Ui.Field("Repository:", _repository, "github#repository", "The owner and name on GitHub, such as contoso/shop. For another Git server, enter the full https address."));
+        Children.Add(Ui.Column(3, Ui.Row(Ui.Field("Branch:", _branch, "github#branch"), Ui.Field("Project file or folder:", _project, "github#project")),
+            Ui.Note("Leave both empty in most cases. Enter a project only when the repository holds more than one website.")));
     }
 
     public DeploymentConfig Value => _start with { Repository = _repository.Text?.Trim() ?? "", Branch = _branch.Text?.Trim() ?? "", Project = _project.Text?.Trim() ?? "" };
@@ -278,9 +292,8 @@ internal sealed class ForwardFields : StackPanel
         Spacing = 6;
         var choose = Ui.DialogButton("Choose file...", () => _ = ChooseAsync());
         var clear = Ui.DialogButton("Clear", () => { _authority = ""; Update(); });
-        Children.Add(Ui.Labeled("Address of the other server:", _target));
-        Children.Add(Ui.Text("Only for https with a local certificate: the file from Export Local Authority on that server.", color: "#555555"));
-        Children.Add(Ui.Row(choose, clear, _authorityText));
+        Children.Add(Ui.Field("Address of the other server:", _target, "reverse-proxy#server", "Where this computer can reach the other server, with http or https and without a path, such as http://localhost:3000."));
+        Children.Add(Ui.Field("Extra authority (optional):", Ui.Row(choose, clear, _authorityText), "reverse-proxy#authority", "Only needed when the other server uses https with a local certificate. Choose the file from Export Local Authority on that server."));
         Update();
     }
 
@@ -311,10 +324,10 @@ internal sealed class DeploymentSettingsDialog : Dialog
     private readonly SiteConfig _site;
     private readonly RepositoryFields _fields;
 
-    public DeploymentSettingsDialog(ControlClient control, SiteConfig site) : base("Deployment Settings", 460)
+    public DeploymentSettingsDialog(ControlClient control, SiteConfig site) : base("Deployment Settings", 460, help: "github")
     {
         (_control, _site) = (control, site);
-        SetBody(Ui.Column(10, _fields = new(site.Deployment!), Ui.Text("Used from the next update on.", color: "#555555")));
+        SetBody(Ui.Column(10, _fields = new(site.Deployment!), Ui.Text("Changes are used the next time you choose Update from Repository.")));
     }
 
     protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { Deployment = _fields.Value });
@@ -326,7 +339,7 @@ internal sealed class GitHubAccessDialog : Dialog
     private readonly ControlClient _control;
     private readonly TextBox _token;
 
-    public GitHubAccessDialog(ControlClient control, bool hasToken) : base("GitHub Access", 480)
+    public GitHubAccessDialog(ControlClient control, bool hasToken) : base("GitHub Access", 480, help: "github#token")
     {
         _control = control;
         _token = new() { PasswordChar = '*', PlaceholderText = "github_pat_..." };
@@ -334,8 +347,8 @@ internal sealed class GitHubAccessDialog : Dialog
         link.Click += (_, _) => _ = Launcher.LaunchUriAsync(new Uri(Page));
         SetBody(Ui.Column(10,
             Ui.Text("Public repositories work without a token. For private ones, create a fine-grained token that can only read: choose your repositories, and under Repository permissions set Contents to Read-only."),
-            link, Ui.Labeled(hasToken ? "New token (one is set; leave empty and click OK to remove it):" : "Token:", _token),
-            Ui.Text("The token is stored in a private file of the server, and is not shown to the builds.", color: "#555555")));
+            link, Ui.Field(hasToken ? "New token:" : "Token:", _token, "github#token", (hasToken ? "A token is set. Enter a new one to replace it, or leave this empty and choose OK to remove it. " : "")
+                + "The token is kept in a private file of the server. Websites and builds do not get it.")));
         Opened += (_, _) => _token.Focus();
     }
 
@@ -347,13 +360,13 @@ internal sealed class TrustedProxiesDialog : Dialog
     private readonly ControlClient _control;
     private readonly TextBox _addresses;
 
-    public TrustedProxiesDialog(ControlClient control, IReadOnlyList<string> addresses) : base("Trusted Proxies", 480)
+    public TrustedProxiesDialog(ControlClient control, IReadOnlyList<string> addresses) : base("Trusted Proxies", 480, help: "trusted-proxies")
     {
         _control = control;
         _addresses = new() { Text = string.Join('\n', addresses), AcceptsReturn = true, Height = 90 };
         SetBody(Ui.Column(8,
-            Ui.Text("When another server forwards its visitors to this one, enter the address that server uses here. Apps then see the real visitor and whether they use https. Everyone else is not believed about that."),
-            Ui.Labeled("IP addresses or ranges, one per line:", _addresses), Ui.Text("Example: 10.8.0.1 or 10.8.0.0/24", color: "#555555")));
+            Ui.Text("Only needed when another server receives the visitors and forwards them to this one. Your apps then see the real visitor, instead of the other server."),
+            Ui.Field("IP addresses or ranges, one per line:", _addresses, "trusted-proxies#addresses", "The address that the other server uses to reach this one, such as 10.8.0.1 or 10.8.0.0/24. Only add servers that you control.")));
         Opened += (_, _) => _addresses.Focus();
     }
 
@@ -376,20 +389,23 @@ internal sealed class AddWebsiteDialog : Dialog
 
     public SaveResult? Result { get; private set; }
 
-    public AddWebsiteDialog(ControlClient control, ServerState state) : base("Add Website", 480)
+    public AddWebsiteDialog(ControlClient control, ServerState state) : base("Add Website", 500, help: "websites")
     {
         (_control, _state) = (control, state);
         _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
-        var folder = Ui.Column(6, Ui.Labeled("Physical path:", _path), Ui.Labeled("Type:", _type));
-        var pool = Ui.Labeled("Application pool:", _pool);
+        var folder = Ui.Column(8,
+            Ui.Field("Physical path:", _path, "websites#path", "The folder that holds the finished website: the result of dotnet publish or npm run build, or the folder with index.html."),
+            Ui.Field("Content type:", _type, "websites#type", "Whether the server starts an app or only sends files. Detect automatically is nearly always right."));
+        var pool = Ui.Field("Application pool:", _pool, "websites#pool");
         void Update() => (folder.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
         _source.SelectionChanged += (_, _) => Update();
         Update();
         SetBody(Ui.Column(12,
-            Ui.Row(Ui.Labeled("Site name:", _name), pool),
-            Group("Content", Ui.Column(6, _source, folder, _repository, _forward)),
-            Group("Binding", _binding), _start));
+            Ui.Column(3, Ui.Row(Ui.Field("Site name:", _name, "websites#name"), pool), Ui.Note("The name in this manager. Visitors do not see it.")),
+            Group("Content", Ui.Column(8, Ui.Field("Where the website comes from:", _source, "websites#content"), folder, _repository, _forward)),
+            Group("Binding", _binding),
+            Ui.Option(_start, "websites#start", "Turn this off when you want to finish the settings first.")));
         Opened += (_, _) => _name.Focus();
     }
 
@@ -428,23 +444,32 @@ internal sealed class BasicSettingsDialog : Dialog
 
     public SaveResult? Result { get; private set; }
 
-    public BasicSettingsDialog(ControlClient control, SiteConfig site) : base("Edit Site", 460)
+    public BasicSettingsDialog(ControlClient control, SiteConfig site) : base("Edit Site", 460, help: "websites")
     {
         (_control, _site) = (control, site);
         _name = new() { Text = site.Name };
         _path = new(site.PhysicalPath);
         _type = new() { ItemsSource = new[] { ".NET app", "Static files" }, SelectedIndex = (int)site.Type, Width = 220 };
-        _singlePage = new() { Content = "Single-page app: show index.html for unknown addresses", IsChecked = site.SinglePageApp, IsVisible = site.Type == SiteType.Static };
+        _singlePage = new() { Content = "Single-page app", IsChecked = site.SinglePageApp };
         _redirect = new() { Content = "Redirect http visitors to https", IsChecked = site.RedirectToHttps, IsEnabled = site.RedirectToHttps || site.Bindings.Any(b => b.Protocol == "https") };
-        _type.SelectionChanged += (_, _) => _singlePage.IsVisible = _type.SelectedIndex == 1;
+        var name = Ui.Field("Site name:", _name, "websites#name", "The name in this manager. Visitors do not see it.");
+        var redirect = Ui.Option(_redirect, "websites#redirect", _redirect.IsEnabled ? "Everybody who uses an http address goes to the same page on https." : "Add an https binding first, with Bindings in the Actions pane.");
+        var singlePage = Ui.Option(_singlePage, "websites#spa", "Shows index.html for unknown addresses. Turn this on for a Vue, React or Angular front end that has its own addresses.");
+        singlePage.IsVisible = site.Type == SiteType.Static;
+        _type.SelectionChanged += (_, _) => singlePage.IsVisible = _type.SelectedIndex == 1;
         if (site.Type == SiteType.Proxy)
         {
             _forward = new(site.ForwardTo, site.ForwardAuthority);
-            SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), _forward, _redirect));
+            SetBody(Ui.Column(10, name, _forward, redirect));
             return;
         }
         _path.IsEnabled = _type.IsEnabled = site.Deployment is null; // a build decides these
-        SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }), Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type), _singlePage, _redirect));
+        var built = site.Deployment is not null;
+        SetBody(Ui.Column(10, name,
+            Ui.Field("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }, "websites#pool", "Every website has its own, which cannot be changed."),
+            Ui.Field("Physical path:", _path, "websites#path", built ? "The server manages this folder, because the website is built from a repository." : "The folder that holds the finished website, such as the result of dotnet publish or npm run build."),
+            Ui.Field("Content type:", _type, "websites#type", built ? "The build decides this." : "Whether the server starts an app or only sends files."),
+            singlePage, redirect));
     }
 
     protected override async Task SaveAsync()
@@ -466,7 +491,7 @@ internal sealed class EditBindingDialog : Dialog
     private readonly BindingFields _fields;
     private readonly Func<BindingConfig, Task> _save;
 
-    public EditBindingDialog(string title, ControlClient control, ServerState state, BindingConfig binding, Func<BindingConfig, Task> save) : base(title, 410)
+    public EditBindingDialog(string title, ControlClient control, ServerState state, BindingConfig binding, Func<BindingConfig, Task> save) : base(title, 430, help: "bindings")
     {
         _save = save;
         SetBody(_fields = new BindingFields(control, state, binding));
@@ -492,7 +517,7 @@ internal sealed class SiteBindingsDialog : Dialog
     private readonly ObservableCollection<Item> _items;
     private SiteConfig _site;
 
-    public SiteBindingsDialog(ControlClient control, SiteConfig site) : base("Site Bindings", 680, canCancel: false, ok: "Close")
+    public SiteBindingsDialog(ControlClient control, SiteConfig site) : base("Site Bindings", 680, canCancel: false, ok: "Close", help: "bindings")
     {
         (_control, _site) = (control, site);
         _items = [.. site.Bindings.Select(b => new Item(b))];
@@ -513,7 +538,7 @@ internal sealed class SiteBindingsDialog : Dialog
         var buttons = Ui.Column(6, add, edit, remove, browse);
         foreach (var button in buttons.Children) button.HorizontalAlignment = HorizontalAlignment.Stretch;
         buttons.Margin = new Thickness(10, 0, 0, 0);
-        SetBody(new Grid { ColumnDefinitions = new("*,Auto"), Children = { _list, buttons.At(0, 1) } });
+        SetBody(Ui.Column(10, Ui.Text("The addresses where visitors find this website. Changes are saved at once."), new Grid { ColumnDefinitions = new("*,Auto"), Children = { _list, buttons.At(0, 1) } }));
     }
 
     private void Edit(string title, BindingConfig start, Func<BindingConfig, IReadOnlyList<BindingConfig>> change) => _ = EditAsync(title, start, change);
@@ -548,18 +573,26 @@ internal sealed class PoolSettingsDialog : Dialog
     private readonly PoolConfig _pool;
     private readonly TextBox _variables, _failures, _minutes, _startup, _shutdown;
 
-    public PoolSettingsDialog(ControlClient control, PoolConfig pool) : base("Advanced Settings - " + pool.Name, 520)
+    public PoolSettingsDialog(ControlClient control, PoolConfig pool) : base("Advanced Settings - " + pool.Name, 520, help: "application-pools")
     {
         (_control, _pool) = (control, pool);
-        _variables = new() { Text = string.Join('\n', pool.Environment.Select(e => $"{e.Key}={e.Value}")), AcceptsReturn = true, Height = 130, FontFamily = new FontFamily("Consolas, Ubuntu Mono, DejaVu Sans Mono, monospace") };
+        _variables = new() { Text = string.Join('\n', pool.Environment.Select(e => $"{e.Key}={e.Value}")), AcceptsReturn = true, Height = 130, FontFamily = Ui.Fixed };
         _failures = Number(pool.RapidFailMaxFailures);
         _minutes = Number(pool.RapidFailMinutes);
         _startup = Number(pool.StartupTimeLimitSeconds);
         _shutdown = Number(pool.ShutdownTimeLimitSeconds);
-        var grid = new Grid { ColumnDefinitions = new("*,Auto"), RowDefinitions = new("Auto,Auto,Auto,Auto"), RowSpacing = 5 };
-        (string, TextBox)[] rows = [("Rapid-fail protection: maximum failures", _failures), ("Rapid-fail protection: failure interval (minutes)", _minutes), ("Startup time limit (seconds)", _startup), ("Shutdown time limit (seconds)", _shutdown)];
-        for (var i = 0; i < rows.Length; i++) { grid.Children.Add(Ui.Text(rows[i].Item1).At(i, 0)); grid.Children.Add(rows[i].Item2.At(i, 1)); }
-        SetBody(Ui.Column(12, Ui.Labeled("Environment variables, one NAME=value per line:", _variables), grid, Ui.Text("The app is recycled when its environment variables change.", color: "#555555")));
+        SetBody(Ui.Column(12,
+            Ui.Field("Environment variables, one NAME=value per line:", _variables, "application-pools#variables", "Settings that the app reads when it starts, such as ASPNETCORE_ENVIRONMENT=Development. The app is recycled when you change them."),
+            Limit("Rapid-fail protection: maximum failures", _failures, "application-pools#rapid-fail", "An app that crashes this often is not started again, until you do that yourself."),
+            Limit("Rapid-fail protection: failure interval (minutes)", _minutes, "application-pools#rapid-fail", "The time in which the failures are counted."),
+            Limit("Startup time limit (seconds)", _startup, "application-pools#startup", "How long the app may take to become ready. After that, it counts as failed."),
+            Limit("Shutdown time limit (seconds)", _shutdown, "application-pools#shutdown", "How long the app may take to finish its work when it stops. After that, it is ended.")));
+    }
+
+    private static Grid Limit(string label, TextBox box, string help, string note)
+    {
+        box.VerticalAlignment = VerticalAlignment.Top;
+        return new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Children = { Ui.Column(1, Ui.Row(Ui.Text(label), Help.Icon(help)), Ui.Note(note)), box.At(0, 1) } }.WithF1(() => help);
     }
 
     private static TextBox Number(int value) => new() { Text = value.ToString(), Width = 80 };

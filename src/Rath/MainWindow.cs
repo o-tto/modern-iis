@@ -19,7 +19,7 @@ public sealed class MainWindow : Window
     private sealed record Location(string Page, int SiteId = 0);
     /// <param name="Edit">Opens a dialog instead of a page.</param>
     private sealed record Feature(string Name, string Icon, Location? Target, Func<SiteConfig, Dialog>? Edit = null);
-    private sealed record ActionLink(string Text, string? Icon = null, Func<Task>? Run = null, bool Enabled = true)
+    private sealed record ActionLink(string Text, string? Icon = null, Func<Task>? Run = null, bool Enabled = true, string? Tip = null)
     {
         public static ActionLink Header(string text) => new(text);
         public static readonly ActionLink Separator = new("-");
@@ -38,6 +38,7 @@ public sealed class MainWindow : Window
     private readonly TreeView _tree = new() { BorderThickness = new Thickness(0), Background = Brushes.White };
     private readonly StackPanel _address = Ui.Row();
     private readonly StackPanel _title = Ui.Row();
+    private readonly TextBlock _purpose = Ui.Text("", color: "#444444");
     private readonly TextBlock _problem = Ui.Text("", color: "#A80000");
     private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly StackPanel _actions = new();
@@ -61,7 +62,7 @@ public sealed class MainWindow : Window
     private bool _refreshing, _selectingInCode;
     private DataGrid? _list;
     private System.Collections.IList _rows = Array.Empty<object>();
-    private string _actionsKey = "", _treeKey = "";
+    private string _actionsKey = "", _treeKey = "", _titleKey = "";
     private List<ActionLink> _currentLinks = [];
 
     /// <param name="startServer">Start the server when it is not running yet.</param>
@@ -73,8 +74,8 @@ public sealed class MainWindow : Window
         Height = 680;
         MinWidth = 760;
         MinHeight = 420;
-        _back = Navigation("back", "Back", () => Travel(_past, _future));
-        _forward = Navigation("forward", "Forward", () => Travel(_future, _past));
+        _back = Ui.Navigation("back", "Back", () => Travel(_past, _future));
+        _forward = Ui.Navigation("forward", "Forward", () => Travel(_future, _past));
         Content = BuildLayout();
         _tree.SelectionChanged += (_, _) => { if (!_selectingInCode && _tree.SelectedItem is TreeViewItem { Tag: Location target }) Go(target); };
         // A site stays selected while one of its features is open, so clicking it again must lead back.
@@ -84,8 +85,9 @@ public sealed class MainWindow : Window
         };
         _timer.Tick += (_, _) => _ = RefreshAsync();
         Opened += (_, _) => _ = OpenAsync();
-        Closed += (_, _) => { _timer.Stop(); _control.Dispose(); };
+        Closed += (_, _) => { _timer.Stop(); _control.Dispose(); Help.Close(); };
         KeyDown += (_, e) => { if (e.Key == Key.F5) _ = RefreshAsync(); };
+        this.WithF1(() => Help.Of(_location.Page).Topic);
     }
 
     // ---- Layout ----
@@ -95,15 +97,21 @@ public sealed class MainWindow : Window
         var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
         if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
         var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
-        var help = new MenuItem { Header = "_Help", Items = { MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nWeb server management the way it used to be.")) } };
+        var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nWeb server management the way it used to be.")) } };
 
         if (Setup.IsPacked)
         {
             var automatic = new MenuItem { Header = "Look for Updates _Every Day", ToggleType = MenuItemToggleType.CheckBox, IsChecked = Updates.Automatic };
             automatic.Click += (_, _) => Updates.Automatic = automatic.IsChecked;
-            help.Items.Insert(0, MenuEntry("_Check for Updates...", () => _ = CheckForUpdatesAsync()));
-            help.Items.Insert(1, automatic);
+            help.Items.Insert(0, new Separator());
+            help.Items.Insert(1, MenuEntry("_Check for Updates...", () => _ = CheckForUpdatesAsync()));
+            help.Items.Insert(2, automatic);
         }
+        var contents = MenuEntry("_Help on This Page", () => Help.Open(Help.Of(_location.Page).Topic));
+        contents.InputGesture = new KeyGesture(Key.F1);
+        help.Items.Insert(0, contents);
+        help.Items.Insert(1, MenuEntry("_Getting Started", () => Help.Open("getting-started")));
+        help.Items.Insert(2, MenuEntry("_Troubleshooting", () => Help.Open("troubleshooting")));
 
         var address = new Border
         {
@@ -121,7 +129,7 @@ public sealed class MainWindow : Window
             Background = Brushes.White,
             Children =
             {
-                new Border { Child = Ui.Column(4, _title, _problem), Padding = new Thickness(12, 10, 12, 8) }.DockTo(Dock.Top),
+                new Border { Child = Ui.Column(4, _title, _purpose, _problem), Padding = new Thickness(12, 10, 12, 8) }.DockTo(Dock.Top),
                 new Border { Background = Brush.Parse("#F0F0F0"), Padding = new Thickness(4, 0), Child = Tab() }.DockTo(Dock.Bottom),
                 new Border { Child = _body, Padding = new Thickness(12, 0, 12, 8) },
             },
@@ -181,14 +189,6 @@ public sealed class MainWindow : Window
         StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
         GradientStops = { new(Color.Parse(top), 0), new(Color.Parse(bottom), 1) },
     };
-
-    private static Button Navigation(string icon, string tip, Action action)
-    {
-        var button = new Button { Content = Icons.Get(icon), Classes = { "nav" }, IsEnabled = false };
-        ToolTip.SetTip(button, tip);
-        button.Click += (_, _) => action();
-        return button;
-    }
 
     // ---- Moving around ----
 
@@ -375,6 +375,8 @@ public sealed class MainWindow : Window
                 var item = Ui.Column(4, Icons.Get(feature?.Icon ?? "globe", 34), text);
                 item.Width = 82;
                 item.Height = 74;
+                item.Background = Brushes.Transparent; // or the tip only shows on the drawing itself
+                if (feature is not null) ToolTip.SetTip(item, Help.Of(feature.Target?.Page ?? feature.Icon).Text);
                 return item;
             }),
         };
@@ -406,8 +408,13 @@ public sealed class MainWindow : Window
             "site" => ("globe", $"{site?.Config.Name} Home"), "workers" => ("workers", "Worker Processes"),
             "output" => ("console", "Console Output"), "deployments" => ("deploy", "Deployments"), "deploylog" => ("deploy", "Build Log"), "certificates" => ("certificate", "Server Certificates"), "history" => ("history", "Configuration History"), _ => ("events", "Event Log"),
         };
-        _title.Children.Clear();
-        _title.Children.AddRange([Icons.Get(icon, 34), Ui.Text(title, 19, color: "#1E395B")]);
+        // Only on a real change, so that the help icon never disappears under the mouse.
+        if (_titleKey != (_titleKey = _location.Page + title))
+        {
+            _title.Children.Clear();
+            _title.Children.AddRange([Icons.Get(icon, 34), Ui.Text(title, 19, color: "#1E395B"), Help.Icon(Help.Of(_location.Page).Topic, 16)]);
+        }
+        _purpose.Text = Help.Of(_location.Page).Text;
 
         var pool = PoolOf(site);
         var deployment = site?.Deployment;
@@ -515,6 +522,8 @@ public sealed class MainWindow : Window
             if (_location.Page == "certificates") links.AddRange(CertificateLinks((_list?.SelectedItem as CertificateRow)?.Name));
             if (_location.Page == "history") links.AddRange(HistoryLinks(_list?.SelectedItem as HistoryRow));
         }
+        if (links.Count > 0) links.Add(ActionLink.Separator);
+        links.AddRange([new("Help", "help", () => { Help.Open(Help.Of(_location.Page).Topic); return Task.CompletedTask; })]);
         // Rebuild only on a real change, so that a link never disappears under the mouse.
         var key = _location + string.Join('|', links.Select(l => $"{l.Text}/{l.Enabled}"));
         if (key == _actionsKey) { _currentLinks = links; return; }
@@ -531,6 +540,8 @@ public sealed class MainWindow : Window
         var text = Ui.Text(link.Text, color: "#003399");
         var icon = link.Icon is null ? new Border { Width = 16 } : Icons.Get(link.Icon);
         var button = new Button { Classes = { "link" }, IsEnabled = link.Enabled, Content = Ui.Row(icon, text) };
+        ToolTip.SetTip(button, link.Tip);
+        ToolTip.SetShowOnDisabled(button, true);
         button.Click += async (_, _) =>
         {
             // The newest version of this link, which holds the current settings of the site.
@@ -556,8 +567,8 @@ public sealed class MainWindow : Window
         }
         yield return new("Stop", "stop", async () => { if (await MessageDialog.AskAsync(this, "Stop Server", "This stops all sites on this server. Continue?")) await StopServerAsync(); });
         yield return ActionLink.Header("Settings");
-        yield return new("GitHub Access...", "deploy", () => new GitHubAccessDialog(_control, _state!.HasGitHubToken).ShowDialog<bool?>(this));
-        yield return new("Trusted Proxies...", "settings", () => new TrustedProxiesDialog(_control, _state!.TrustedProxies).ShowDialog<bool?>(this));
+        yield return new("GitHub Access...", "deploy", () => new GitHubAccessDialog(_control, _state!.HasGitHubToken).ShowDialog<bool?>(this), Tip: "Lets this server read your private repositories.");
+        yield return new("Trusted Proxies...", "settings", () => new TrustedProxiesDialog(_control, _state!.TrustedProxies).ShowDialog<bool?>(this), Tip: "For a server that receives visitors and forwards them to this one.");
     }
 
     private IEnumerable<ActionLink> DeploymentLinks(SiteState site, DeploymentRow? selected)
@@ -569,7 +580,7 @@ public sealed class MainWindow : Window
         {
             await _control.DeployAsync(id);
             if (_location.Page != "deploylog") ShowLog("latest"); else _logVersion = "latest";
-        }, idle);
+        }, idle, "Gets the newest version of the source code, builds it and starts it.");
         yield return new("Deployment Settings...", "settings", () => new DeploymentSettingsDialog(_control, site.Config).ShowDialog<bool?>(this));
         if (_location.Page == "deploylog") yield break;
         yield return new("View Last Build Log", "console", () => { ShowLog("latest"); return Task.CompletedTask; });
@@ -578,7 +589,7 @@ public sealed class MainWindow : Window
         yield return new("Go Back to This Version", "history", async () =>
         {
             if (await MessageDialog.AskAsync(this, "Deployments", $"Go back to version {selected.Commit}, \"{selected.Message}\"? Data that the app has saved stays as it is now.")) await _control.RestoreDeploymentAsync(id, selected.Id);
-        }, idle && selected.CanRestore);
+        }, idle && selected.CanRestore, "Puts this version back. Data that the app saved does not change.");
     }
 
     private IEnumerable<ActionLink> SiteLinks(SiteState site)
@@ -586,17 +597,17 @@ public sealed class MainWindow : Window
         var config = site.Config;
         var running = site.State == RunState.Started;
         yield return ActionLink.Header("Edit Site");
-        yield return new("Bindings...", "bindings", () => new SiteBindingsDialog(_control, config).ShowDialog<bool?>(this));
+        yield return new("Bindings...", "bindings", () => new SiteBindingsDialog(_control, config).ShowDialog<bool?>(this), Tip: "The addresses where visitors find this website: type, port, host name and certificate.");
         yield return new("Basic Settings...", "settings", async () =>
         {
             var dialog = new BasicSettingsDialog(_control, config);
             if (await dialog.ShowDialog<bool?>(this) == true) await WarnAsync(dialog.Result);
-        });
+        }, Tip: "The name, folder and content type, and the redirect to https.");
         if (config.Type != SiteType.Proxy)
         {
-            yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool));
+            yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool), Tip: "Environment variables, time limits and rapid-fail protection.");
             yield return ActionLink.Separator;
-            yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)));
+            yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)), Tip: "Opens the folder of this website.");
         }
         yield return new("Remove", "remove", async () =>
         {
@@ -622,23 +633,23 @@ public sealed class MainWindow : Window
         yield return ActionLink.Header("Application Pool Tasks");
         yield return new("Start", "start", () => _control.PoolActionAsync(name, "start"), pool.State is RunState.Stopped or RunState.Failed);
         yield return new("Stop", "stop", () => _control.PoolActionAsync(name, "stop"), running);
-        yield return new("Recycle...", "restart", () => _control.PoolActionAsync(name, "recycle"), running);
+        yield return new("Recycle...", "restart", () => _control.PoolActionAsync(name, "recycle"), running, "Starts a new process and then stops the old one. Visitors do not notice it.");
         yield return ActionLink.Header("Edit Application Pool");
-        yield return new("Advanced Settings...", "settings", () => EditPoolAsync(name));
+        yield return new("Advanced Settings...", "settings", () => EditPoolAsync(name), Tip: "Environment variables, time limits and rapid-fail protection.");
     }
 
     private IEnumerable<ActionLink> CertificateLinks(string? selected)
     {
         var letsEncrypt = _state!.LetsEncrypt;
-        yield return new("Create Local Certificate...", "add", () => new NewCertificateDialog(_control, CertificateSource.Local).ShowDialog<bool?>(this));
+        yield return new("Create Local Certificate...", "add", () => new NewCertificateDialog(_control, CertificateSource.Local).ShowDialog<bool?>(this), Tip: "For testing and private networks.");
         yield return new("Create Let's Encrypt Certificate...", "add", async () =>
         {
             if (await LetsEncryptDialog.EnsureAcceptedAsync(this, _control, letsEncrypt)) await new NewCertificateDialog(_control, CertificateSource.LetsEncrypt).ShowDialog<bool?>(this);
-        });
+        }, Tip: "Free, for public domain names that lead to this server.");
         if (selected is not null)
         {
             yield return ActionLink.Header("Certificate");
-            yield return new("Renew", "restart", () => _control.RenewCertificateAsync(selected));
+            yield return new("Renew", "restart", () => _control.RenewCertificateAsync(selected), Tip: "Makes a new one now. Normally this happens by itself in time.");
             yield return new("Remove", "remove", async () =>
             {
                 if (await MessageDialog.AskAsync(this, "Confirm Remove", $"Are you sure you want to remove the certificate '{selected}'?")) await _control.RemoveCertificateAsync(selected);
@@ -650,8 +661,8 @@ public sealed class MainWindow : Window
         {
             if (!await MessageDialog.AskAsync(this, "Trust Local Certificates", "Browsers on your account will trust every certificate that this server makes. Do this only when this is your own server. Continue?")) return;
             await MessageDialog.ShowAsync(this, "Trust Local Certificates", await LocalTrust.InstallAsync(await _control.GetAuthorityAsync()));
-        });
-        yield return new("Export Local Authority...", null, ExportAuthorityAsync);
+        }, Tip: "Stops the warning of browsers on this computer about local certificates.");
+        yield return new("Export Local Authority...", null, ExportAuthorityAsync, Tip: "Saves a file, to trust the local certificates on other computers and phones.");
     }
 
     /// <summary>For phones and other machines that should trust the local certificates too.</summary>
@@ -673,7 +684,7 @@ public sealed class MainWindow : Window
         yield return new("Undo Last Change", "history", () => RestoreAsync(_history.FirstOrDefault()), _history.Length > 0);
         if (selected is not null) yield return new("Go Back to Before This", null, () => RestoreAsync(_history.FirstOrDefault(h => h.Id == selected.Id)));
         yield return ActionLink.Header("Configuration File");
-        yield return new("Reload File", "restart", _control.ReloadAsync);
+        yield return new("Reload File", "restart", _control.ReloadAsync, Tip: "Use this after you edited the settings file by hand.");
     }
 
     private async Task RestoreAsync(HistoryItem? item)

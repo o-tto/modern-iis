@@ -16,7 +16,7 @@ internal sealed class ReverseProxyDialog : Dialog
     private readonly ComboBox _balancing;
     private readonly CheckBox _sticky, _name;
 
-    public ReverseProxyDialog(ControlClient control, SiteConfig site) : base("Reverse Proxy", 480)
+    public ReverseProxyDialog(ControlClient control, SiteConfig site) : base("Reverse Proxy", 500, help: "reverse-proxy")
     {
         (_control, _site) = (control, site);
         var options = site.Forwarding;
@@ -25,15 +25,18 @@ internal sealed class ReverseProxyDialog : Dialog
         _sticky = new() { Content = "Keep a visitor on the same server", IsChecked = options.Sticky };
         _health = new() { Text = options.HealthPath, PlaceholderText = "/health", Width = 260 };
         _timeout = new() { Text = options.TimeoutSeconds.ToString(), Width = 80 };
-        _name = new() { Content = "Send the name of the server instead of the name that the visitor typed", IsChecked = options.UseServerName };
-        var several = Ui.Column(8, Ui.Labeled("With several servers, use:", _balancing), _sticky);
-        void Update() => several.IsEnabled = Lines(_servers).Length > 1;
+        _name = new() { Content = "Use the name of the server itself", IsChecked = options.UseServerName };
+        var several = Ui.Column(8,
+            Ui.Field("With several servers, use:", _balancing, "reverse-proxy#balancing", "How the visitors are divided. Only used when there is more than one server."),
+            Ui.Option(_sticky, "reverse-proxy#sticky", "For apps that remember a visitor in their own memory, such as a login or a shopping basket. Uses a cookie."));
+        void Update() => _balancing.IsEnabled = _sticky.IsEnabled = Lines(_servers).Length > 1; // not the help next to them
         _servers.TextChanged += (_, _) => Update();
         Update();
         SetBody(Ui.Column(12,
-            Ui.Labeled("Servers, one address per line:", _servers), several,
-            Ui.Labeled("Health check (optional), asked every 10 seconds:", _health),
-            Ui.Labeled("Time limit for an answer (seconds):", _timeout), _name));
+            Ui.Field("Servers, one address per line:", _servers, "reverse-proxy#servers", "Several servers must have the same content. When one does not answer, the next one is used."), several,
+            Ui.Field("Health check (optional):", _health, "reverse-proxy#health", "A path such as /health that is asked every 10 seconds. A server that gives an error gets no visitors until it works again."),
+            Ui.Field("Time limit (seconds):", _timeout, "reverse-proxy#timeout", "How long the other server may be silent before the visitor gets an error."),
+            Ui.Option(_name, "reverse-proxy#name", "Normally the other server sees the name that the visitor typed. Turn this on when it only answers to its own name.")));
     }
 
     internal static string[] Lines(TextBox box) => (box.Text ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -66,7 +69,7 @@ internal sealed class PathRulesDialog : Dialog
     private readonly ObservableCollection<Item> _items = [];
     private SiteConfig _site;
 
-    public PathRulesDialog(ControlClient control, SiteConfig site) : base("Path Rules", 600, canCancel: false, ok: "Close")
+    public PathRulesDialog(ControlClient control, SiteConfig site) : base("Path Rules", 600, canCancel: false, ok: "Close", help: "path-rules")
     {
         (_control, _site) = (control, site);
         Fill();
@@ -82,7 +85,7 @@ internal sealed class PathRulesDialog : Dialog
         var buttons = Ui.Column(6, add, edit, remove);
         foreach (var button in buttons.Children) button.HorizontalAlignment = HorizontalAlignment.Stretch;
         buttons.Margin = new Thickness(10, 0, 0, 0);
-        SetBody(Ui.Column(10, Ui.Text("Sends a part of this website to another server. For example /api to http://localhost:3000, next to a Vue front end."),
+        SetBody(Ui.Column(10, Ui.Text("Sends a part of this website to another server, for example /api to http://localhost:3000. Changes are saved at once."),
             new Grid { ColumnDefinitions = new("*,Auto"), Children = { _list, buttons.At(0, 1) } }));
     }
 
@@ -115,13 +118,16 @@ internal sealed class PathRuleDialog : Dialog
     private readonly CheckBox _remove;
     private readonly Func<PathRule, Task> _save;
 
-    public PathRuleDialog(PathRule? rule, Func<PathRule, Task> save) : base(rule is null ? "Add Path Rule" : "Edit Path Rule", 420)
+    public PathRuleDialog(PathRule? rule, Func<PathRule, Task> save) : base(rule is null ? "Add Path Rule" : "Edit Path Rule", 440, help: "path-rules")
     {
         _save = save;
         _path = new() { Text = rule?.Path, PlaceholderText = "/api" };
         _server = new() { Text = rule?.ForwardTo, PlaceholderText = "http://localhost:3000" };
-        _remove = new() { Content = "Remove the path: /api/users arrives as /users", IsChecked = rule?.RemovePath == true };
-        SetBody(Ui.Column(10, Ui.Labeled("Path, including everything below it:", _path), Ui.Labeled("Server:", _server), _remove));
+        _remove = new() { Content = "Remove the path", IsChecked = rule?.RemovePath == true };
+        SetBody(Ui.Column(10,
+            Ui.Field("Path:", _path, "path-rules#path", "The part of the website to send on, such as /api. It includes everything below it, such as /api/users."),
+            Ui.Field("Server:", _server, "path-rules#server", "The server that answers, with http or https and without a path, such as http://localhost:3000."),
+            Ui.Option(_remove, "path-rules#remove", "On: /api/users arrives at the server as /users. Off: it arrives as /api/users.")));
         Opened += (_, _) => _path.Focus();
     }
 
@@ -134,13 +140,15 @@ internal sealed class HeadersDialog : Dialog
     private readonly SiteConfig _site;
     private readonly TextBox _response, _request;
 
-    public HeadersDialog(ControlClient control, SiteConfig site) : base("HTTP Headers", 520)
+    public HeadersDialog(ControlClient control, SiteConfig site) : base("HTTP Headers", 520, help: "http-headers")
     {
         (_control, _site) = (control, site);
         _response = Box(site.ResponseHeaders, "X-Frame-Options: SAMEORIGIN");
         _request = Box(site.RequestHeaders, "X-Environment: production");
-        SetBody(Ui.Column(12, Ui.Labeled("Sent to visitors, one per line:", _response), Ui.Labeled("Sent to the app or the other server, one per line:", _request),
-            Ui.Text("Leave the value empty to remove a header, for example \"Server:\".", color: "#555555")));
+        SetBody(Ui.Column(12,
+            Ui.Text("Enter one header per line, in the form Name: value. Leave the value empty to remove a header, for example \"Server:\"."),
+            Ui.Field("Sent to visitors:", _response, "http-headers#response", "Added to every answer. Browsers use these, for example to protect visitors."),
+            Ui.Field("Sent to the app or the other server:", _request, "http-headers#request", "Added to every request, before the app gets it.")));
     }
 
     private static TextBox Box(IReadOnlyDictionary<string, string> headers, string example) => new() { Text = string.Join('\n', headers.Select(h => $"{h.Key}: {h.Value}")), AcceptsReturn = true, Height = 90, PlaceholderText = example };
@@ -166,12 +174,12 @@ internal sealed class AddressesDialog : Dialog
     private readonly SiteConfig _site;
     private readonly TextBox _addresses;
 
-    public AddressesDialog(ControlClient control, SiteConfig site) : base("IP Address Restrictions", 440)
+    public AddressesDialog(ControlClient control, SiteConfig site) : base("IP Address Restrictions", 460, help: "ip-restrictions")
     {
         (_control, _site) = (control, site);
         _addresses = new() { Text = string.Join('\n', site.AllowedAddresses), AcceptsReturn = true, Height = 110, PlaceholderText = "192.168.1.0/24" };
-        SetBody(Ui.Column(10, Ui.Labeled("Only these addresses or ranges may visit the site, one per line:", _addresses),
-            Ui.Text("Leave it empty to let everybody in. Add 127.0.0.1 and ::1 for this computer itself.", color: "#555555")));
+        SetBody(Ui.Column(10, Ui.Text("Only the computers in this list may visit the website. Leave it empty to let everybody in."),
+            Ui.Field("IP addresses or ranges, one per line:", _addresses, "ip-restrictions#addresses", "Such as 192.168.1.20, or 192.168.1.0/24 for a whole network. Add 127.0.0.1 and ::1 for this computer itself.")));
     }
 
     protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { AllowedAddresses = [.. ReverseProxyDialog.Lines(_addresses).Distinct()] });

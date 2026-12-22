@@ -11,6 +11,7 @@ namespace ModernIIS.Rath;
 internal static class Ui
 {
     public static readonly IBrush Line = Brush.Parse("#C5D0DE");
+    public static readonly FontFamily Fixed = new("Consolas, Ubuntu Mono, DejaVu Sans Mono, monospace");
 
     public static TextBlock Text(string text, double size = 12, bool bold = false, string? color = null) => new()
     {
@@ -39,6 +40,37 @@ internal static class Ui
     {
         if (!double.IsNaN(control.Width)) control.HorizontalAlignment = HorizontalAlignment.Left;
         return Column(3, Text(label), control);
+    }
+
+    /// <summary>The quiet text under a field that says what it is for.</summary>
+    public static TextBlock Note(string text) => Text(text, 11.5, color: "#555555");
+
+    /// <summary>A label with a help icon, the control, and what it is for.</summary>
+    /// <param name="note">Leave it out when one text covers several fields.</param>
+    public static StackPanel Field(string label, Control control, string help, string? note = null)
+    {
+        var field = Labeled(label, control);
+        var name = field.Children[0];
+        field.Children.RemoveAt(0);
+        field.Children.Insert(0, Row(name, Help.Icon(help)));
+        if (note is not null) field.Children.Add(Note(note));
+        return field.WithF1(() => help);
+    }
+
+    /// <summary>A check box with a help icon, and what it does.</summary>
+    public static StackPanel Option(CheckBox box, string help, string note)
+    {
+        var text = Note(note);
+        text.Margin = new Thickness(20, 0, 0, 0);
+        return Column(2, Row(box, Help.Icon(help)), text).WithF1(() => help);
+    }
+
+    public static Button Navigation(string icon, string tip, Action action)
+    {
+        var button = new Button { Content = Icons.Get(icon), Classes = { "nav" }, IsEnabled = false };
+        ToolTip.SetTip(button, tip);
+        button.Click += (_, _) => action();
+        return button;
     }
 
     public static T At<T>(this T control, int row, int column, int columnSpan = 1) where T : Control

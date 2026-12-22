@@ -39,6 +39,7 @@ internal static class Icons
 
     public static Control Get(string name, double size = 16, string? badge = null)
     {
+        if (name == "help") return Help(size);
         var canvas = new Canvas { Width = 32, Height = 32 };
         foreach (var (path, fill, stroke) in badge is null ? Shapes[name] : [.. Shapes[name], .. Shapes[badge]])
             canvas.Children.Add(new Avalonia.Controls.Shapes.Path
@@ -48,4 +49,10 @@ internal static class Icons
             });
         return new Viewbox { Width = size, Height = size, Child = canvas };
     }
+
+    private static Border Help(double size) => new()
+    {
+        Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = Brush.Parse("#2F74C0"),
+        Child = new TextBlock { Text = "?", FontSize = size * 0.76, FontWeight = FontWeight.Bold, Foreground = Brushes.White, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center },
+    };
 }
