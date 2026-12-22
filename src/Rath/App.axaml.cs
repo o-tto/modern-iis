@@ -12,7 +12,7 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow(new ControlClient(Locations.ForClient().ControlEndpoint), LocalServer.CanStart);
+            desktop.MainWindow = desktop.Args is ["--uninstall"] && Setup.CanRemove ? new RemoveWindow() : new MainWindow(new ControlClient(Locations.ForClient().ControlEndpoint), LocalServer.CanStart);
         base.OnFrameworkInitializationCompleted();
     }
 }
@@ -20,7 +20,17 @@ public sealed class App : Application
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    public static int Main(string[] args)
+    {
+        switch (args)
+        {
+            case ["--setup", ..]: return Setup.RunAsync(args[1..]).GetAwaiter().GetResult();
+            case ["--install"] or ["--install", "--yes"]: return Setup.InstallFromTerminalAsync(yes: args.Length > 1).GetAwaiter().GetResult();
+            // An old download that is opened again. The installed manager knows more than this one.
+            case [] when Setup.IsOutdated: Setup.OpenInstalled(); return 0;
+            default: return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        }
+    }
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect();
 }

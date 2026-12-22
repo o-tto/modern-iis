@@ -5,7 +5,14 @@ using Microsoft.Extensions.Logging;
 using ModernIIS.Becca;
 using ModernIIS.Karen;
 
-var locations = Locations.ForServer();
+// The background service is started with "--service" and the user who may manage it.
+var manager = args is ["--service", var user] ? user : null;
+var locations = manager is null ? Locations.ForServer() : Locations.ForService();
+if (args is ["--install", var installer, var userData])
+{
+    try { await Installation.PrepareAsync(installer, userData); return 0; }
+    catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; } // the setup shows this
+}
 if (args is ["--stop"])
 {
     using var client = new ControlClient(locations.ControlEndpoint);
@@ -22,6 +29,7 @@ try
     else Directory.CreateDirectory(locations.Data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
     try { singleInstance = new FileStream(Path.Combine(locations.Data, "karen.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
     catch (IOException) { throw new InvalidOperationException($"Modern IIS is already running with {locations.Data}."); }
+    if (ConfigBackup.Make(locations, Release.Own) is { } backup) Console.WriteLine($"Kept a copy of the settings in {backup}.");
     store = new ConfigStore(locations.ConfigFile);
     accounts = Accounts.Prepare();
 }
@@ -37,7 +45,7 @@ File.Delete(Path.Combine(locations.Data, Locations.StartProblem));
 using (singleInstance)
 {
     var builder = WebApplication.CreateEmptyBuilder(new() { ContentRootPath = AppContext.BaseDirectory });
-    ControlApi.Listen(builder.WebHost, locations.ControlEndpoint);
+    ControlApi.Listen(builder.WebHost, locations.ControlEndpoint, manager);
     builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
     builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
     builder.Services.AddSystemd().AddWindowsService(o => o.ServiceName = "ModernIIS").AddRoutingCore();
@@ -55,7 +63,7 @@ using (singleInstance)
     app.UseRouting();
     ControlApi.Map(app, app.Services.GetRequiredService<Supervisor>(), app.Lifetime.StopApplication);
     await app.StartAsync();
-    ControlApi.Open(locations.ControlEndpoint, accounts);
+    ControlApi.Open(locations.ControlEndpoint, accounts, manager);
     await app.WaitForShutdownAsync();
 }
 return 0;

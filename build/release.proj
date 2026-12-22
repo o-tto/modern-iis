@@ -1,0 +1,46 @@
+<!-- Makes the files that people download: dotnet msbuild build/release.proj
+     One program per system, with the server and its own .NET inside. Add -p:Rid=linux-x64 to make only one, and -p:Version=1.2.0 for a version to publish. -->
+<Project DefaultTargets="All">
+  <PropertyGroup>
+    <Runtime>10.0.16</Runtime>
+    <Root>$(MSBuildThisFileDirectory)..</Root>
+    <Work>$(MSBuildThisFileDirectory)obj/$(Rid)</Work>
+    <OutFolder>$(Root)/release/$(Rid)</OutFolder>
+    <Windows Condition="'$(Rid)' == 'win-x64'">true</Windows>
+    <Archive>aspnetcore-runtime-$(Runtime)-$(Rid).tar.gz</Archive>
+    <Archive Condition="'$(Windows)' == 'true'">aspnetcore-runtime-$(Runtime)-$(Rid).zip</Archive>
+    <!-- From https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json -->
+    <Hash>83b3fb5c730d118e3dfc23b3ec3bc52b3340bf793a73ed16c1e4d15fc8baf85ebe4b4d52f5ca2dc542dda67a55c060bc8911204ba2f3217d4b644b966cf1aa72</Hash>
+    <Hash Condition="'$(Windows)' == 'true'">f269067d5c062825b6fde8a098fe04454827dc33f61a553214526b436199d717dd800e601e4c357deb49662614ce30a1cc7e809b6d12ee0e6c8bacf94beb6c8f</Hash>
+    <Exe Condition="'$(Windows)' == 'true'">.exe</Exe>
+    <Common>-c Release -r $(Rid) -v quiet --nologo -p:DebugType=none</Common>
+    <Common Condition="'$(Version)' != ''">$(Common) -p:Version=$(Version)</Common>
+  </PropertyGroup>
+
+  <Target Name="All">
+    <MSBuild Condition="'$(Rid)' == ''" Projects="$(MSBuildThisFileFullPath)" Targets="One" Properties="Rid=win-x64" />
+    <MSBuild Condition="'$(Rid)' == ''" Projects="$(MSBuildThisFileFullPath)" Targets="One" Properties="Rid=linux-x64" />
+    <CallTarget Condition="'$(Rid)' != ''" Targets="One" />
+  </Target>
+
+  <Target Name="One">
+    <RemoveDir Directories="$(Work)/payload;$(Work)/manager" />
+    <MakeDir Directories="$(Work)/payload/runtime;$(OutFolder)" />
+    <DownloadFile SourceUrl="https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/$(Runtime)/$(Archive)" DestinationFolder="$(Work)" SkipUnchangedFiles="true" Retries="3" />
+    <VerifyFileHash File="$(Work)/$(Archive)" Hash="$(Hash)" Algorithm="SHA512" />
+    <Unzip Condition="'$(Windows)' == 'true'" SourceFiles="$(Work)/$(Archive)" DestinationFolder="$(Work)/payload/runtime" />
+    <Exec Condition="'$(Windows)' != 'true'" Command="tar -xzf $(Archive) -C payload/runtime" WorkingDirectory="$(Work)" />
+
+    <Exec Command="dotnet publish &quot;$(Root)/src/Karen&quot; $(Common) --no-self-contained -p:AppHostDotNetSearch=AppRelative -p:AppHostRelativeDotNet=../runtime -o &quot;$(Work)/payload/server&quot;" />
+    <!-- Publishing Karen brings the other programs along, but not the files that start them. -->
+    <ItemGroup><Program Include="Hank;Runkle;Atticus;Ashby" /></ItemGroup>
+    <Copy SourceFiles="$(Root)/src/%(Program.Identity)/bin/Release/net10.0/$(Rid)/ModernIIS.%(Program.Identity)$(Exe)" DestinationFolder="$(Work)/payload/server" />
+    <Delete Files="$(Work)/payload.zip" />
+    <ZipDirectory SourceDirectory="$(Work)/payload" DestinationFile="$(Work)/payload.zip" />
+    <GetFileHash Files="$(Work)/payload.zip" Algorithm="SHA256"><Output TaskParameter="Hash" PropertyName="PayloadId" /></GetFileHash>
+    <WriteLinesToFile File="$(Work)/payload.id" Lines="$(PayloadId)" Overwrite="true" />
+    <Exec Command="dotnet publish &quot;$(Root)/src/Rath&quot; $(Common) --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Payload=&quot;$(Work)/payload&quot; -o &quot;$(Work)/manager&quot;" />
+    <Copy SourceFiles="$(Work)/manager/ModernIIS.Rath$(Exe)" DestinationFiles="$(OutFolder)/ModernIIS$(Exe)" />
+    <Message Importance="high" Text="Made $(OutFolder)/ModernIIS$(Exe)" />
+  </Target>
+</Project>

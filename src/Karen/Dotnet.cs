@@ -8,7 +8,10 @@ internal static class Dotnet
 {
     private static string FileName => OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
 
-    public static string? FindRoot()
+    public static string? FindRoot() => Roots().FirstOrDefault();
+
+    /// <summary>Every .NET on this machine, the usual one first and the one that came with Modern IIS last.</summary>
+    public static IReadOnlyList<string> Roots()
     {
         IEnumerable<string?> candidates =
         [
@@ -19,7 +22,7 @@ internal static class Dotnet
                 : ["/usr/lib/dotnet", "/usr/share/dotnet", "/usr/local/share/dotnet", "/opt/dotnet"],
             Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
         ];
-        return candidates.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(Path.Combine(c, FileName)) && Directory.Exists(Path.Combine(c, "shared")));
+        return [.. candidates.OfType<string>().Where(c => c != "" && File.Exists(Path.Combine(c, FileName)) && Directory.Exists(Path.Combine(c, "shared"))).Distinct()];
     }
 
     private static string? ResolveFromPath(string directory)

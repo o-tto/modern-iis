@@ -26,7 +26,7 @@ internal sealed class Accounts
         if (OperatingSystem.IsWindows())
         {
             using var identity = WindowsIdentity.GetCurrent();
-            if (identity.IsSystem) throw new InvalidOperationException("Karen cannot run as LocalSystem yet, because the apps would get full control of this machine. Start her from a normal account.");
+            if (identity.IsSystem) throw new InvalidOperationException("Karen cannot run as LocalSystem yet, because the apps would get full control of this machine. Start her from a normal account, or install Modern IIS.");
             return new Accounts();
         }
         if (!Environment.IsPrivilegedProcess) return new Accounts();

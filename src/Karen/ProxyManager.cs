@@ -19,6 +19,9 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts, Action<IR
     public int? Pid => _process?.Pid;
     public IReadOnlyDictionary<int, string> FailedPorts { get; private set; } = new Dictionary<int, string>();
 
+    /// <summary>Other servers that do not answer, with the reason.</summary>
+    public IReadOnlyDictionary<string, string> Down { get; private set; } = new Dictionary<string, string>();
+
     public void Start() => _running = Task.Run(RunAsync);
     public Task StopAsync() { _stop.Cancel(); return _running; }
 
@@ -100,6 +103,12 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts, Action<IR
             {
                 var message = JsonSerializer.Deserialize<ProxyMessage>(line, Json)!;
                 if (message.Traffic is { } traffic) onTraffic(traffic);
+                if (message.Down is { } down)
+                {
+                    foreach (var (server, reason) in down.Where(d => !Down.ContainsKey(d.Key))) events.Warn("Runkle", $"{server} did not answer. {reason}");
+                    foreach (var server in Down.Keys.Where(s => !down.ContainsKey(s))) events.Info("Runkle", $"{server} answers again.");
+                    Down = down;
+                }
                 if (message.Routing is not { } report) continue;
                 if (report.ListenersReady)
                 {

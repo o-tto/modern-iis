@@ -12,7 +12,9 @@ var json = new JsonSerializerOptions(ConfigStore.Json) { WriteIndented = false }
 using var services = new ServiceCollection().AddLogging().AddHttpForwarder().BuildServiceProvider();
 var router = new Router();
 var meter = new Meter();
-using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter);
+var servers = new Servers();
+using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter, servers);
+servers.ClientFor = forwarder.RemoteClient;
 var certificates = new Certificates(router);
 await using var listeners = new Listeners(forwarder.HandleAsync, certificates);
 await using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
@@ -21,6 +23,7 @@ using var input = new StreamReader(Console.OpenStandardInput());
 var writing = new SemaphoreSlim(1); // reports and measurements share the pipe
 using var ending = new CancellationTokenSource();
 var measuring = ReportTrafficAsync();
+var checking = servers.CheckAsync(ending.Token);
 
 RoutingTable? table = null;
 var next = input.ReadLineAsync();
@@ -47,6 +50,7 @@ while (true)
 await listeners.DisposeAsync(); // so that the last requests are counted too
 ending.Cancel();
 await measuring;
+await checking;
 
 Task ReportAsync(bool ready) => WriteAsync(new ProxyMessage(Routing: new(table!.Version, listeners.Failed, ready)));
 
@@ -55,6 +59,7 @@ async Task ReportTrafficAsync()
     while (true)
     {
         try { await Task.Delay(1000, ending.Token); } catch (OperationCanceledException) { }
+        if (servers.Changes() is { } down) await WriteAsync(new ProxyMessage(Down: down));
         if (meter.Take() is { Count: > 0 } traffic) await WriteAsync(new ProxyMessage(Traffic: traffic));
         if (ending.IsCancellationRequested) return;
     }

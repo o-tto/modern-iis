@@ -1,7 +1,9 @@
 name: CI
 on:
   push:
+    branches: ["**"] # a version tag has its own workflow
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:

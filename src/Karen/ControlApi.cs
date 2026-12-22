@@ -10,17 +10,17 @@ using ModernIIS.Becca;
 
 namespace ModernIIS.Karen;
 
-/// <summary>What the GUI talks to. Only reachable on this machine, and only by administrators or the user who started Karen.</summary>
+/// <summary>What the GUI talks to. Only reachable on this machine, and only by administrators the user who started Karen, or the user who installed her as a service.</summary>
 internal static class ControlApi
 {
     private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
-    public static void Listen(IWebHostBuilder host, string endpoint)
+    public static void Listen(IWebHostBuilder host, string endpoint, string? manager)
     {
         host.UseKestrelCore();
         if (OperatingSystem.IsWindows())
         {
-            var security = AdministratorsOnly();
+            var security = AdministratorsOnly(manager);
             host.UseNamedPipes(options =>
             {
                 options.CurrentUserOnly = false;
@@ -37,19 +37,20 @@ internal static class ControlApi
     }
 
     [SupportedOSPlatform("windows")]
-    private static PipeSecurity AdministratorsOnly()
+    private static PipeSecurity AdministratorsOnly(string? manager)
     {
         var security = new PipeSecurity();
         foreach (var identity in new IdentityReference[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
             security.AddAccessRule(new PipeAccessRule(identity, PipeAccessRights.FullControl, AccessControlType.Allow));
+        if (manager is not null) security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(manager), PipeAccessRights.ReadWrite, AccessControlType.Allow));
         return security;
     }
 
-    public static void Open(string endpoint, Accounts accounts)
+    public static void Open(string endpoint, Accounts accounts, string? manager)
     {
         if (OperatingSystem.IsWindows()) return;
         var rights = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        if (accounts.AdminGid is { } gid) { Accounts.GiveTo(endpoint, null, gid); rights |= UnixFileMode.GroupRead | UnixFileMode.GroupWrite; }
+        if (accounts.AdminGid is { } gid) { Accounts.GiveTo(endpoint, manager is null ? null : uint.Parse(manager), gid); rights |= UnixFileMode.GroupRead | UnixFileMode.GroupWrite; }
         File.SetUnixFileMode(endpoint, rights);
         if (accounts.AdminGid is not null) File.SetUnixFileMode(Path.GetDirectoryName(endpoint)!, OwnerOnly | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
     }
@@ -64,6 +65,13 @@ internal static class ControlApi
                 context.Response.StatusCode = 400;
                 await context.Response.WriteAsJsonAsync(new ApiError(e.Message));
             }
+        });
+        app.Use(async (context, next) =>
+        {
+            // Stopping is allowed, because an update has to stop the version before it.
+            if (!HttpMethods.IsGet(context.Request.Method) && context.Request.Path != "/shutdown" && context.Request.Headers[ControlClient.VersionHeader] != Release.Own.ToString())
+                throw new ConfigException($"This manager is from another version than the server ({Release.Own}), so nothing was changed. Close it and open Modern IIS Manager again.");
+            await next(context);
         });
         app.MapGet("/state", supervisor.Describe);
         app.MapPost("/sites", (NewSite site) => supervisor.AddSiteAsync(site));

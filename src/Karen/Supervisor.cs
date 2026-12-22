@@ -69,9 +69,9 @@ internal sealed class Supervisor : IHostedService
     public Task PublishAsync(bool untilPortsAreOpen = false)
     {
         var config = _store.Current;
-        var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority)
+        var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority, Traffic: SiteTraffic.Of(site))
             : _pools.TryGetValue(site.ApplicationPool, out var pool)
-            ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps)
+            ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps, Traffic: SiteTraffic.Of(site))
             : new SiteRoute(site.Id, site.Bindings, RunState.Stopped, 0)).ToList();
         return _proxy.PublishAsync(new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies), untilPortsAreOpen);
     }
@@ -94,6 +94,8 @@ internal sealed class Supervisor : IHostedService
         if (site.Bindings.Select(b => _proxy.FailedPorts.GetValueOrDefault(b.Port)).FirstOrDefault(p => p is not null) is { } port) return port;
         if (site.Deployment is { } deployment && !IsInstalled(site))
             return _deployer.Describe(deployment.Folder) is { Step: null } idle ? "Nothing is installed yet. " + (idle.Problem ?? "Choose Update from Repository.") : null;
+        var down = site.PathRules.Select(r => r.ForwardTo).Concat(site.Type == SiteType.Proxy ? site.Forwarding.MoreServers.Prepend(site.ForwardTo) : []).Select(s => s.TrimEnd('/')).Where(_proxy.Down.ContainsKey).ToList();
+        if (down.Count > 0) return $"{string.Join(" and ", down)} does not answer: {_proxy.Down.GetValueOrDefault(down[0])}";
         if (site.Type != SiteType.Proxy) switch (_pools.GetValueOrDefault(site.ApplicationPool)?.State)
         {
             case RunState.Failed: return "The application pool stopped after repeated failures.";
@@ -229,6 +231,7 @@ internal sealed class Supervisor : IHostedService
         // What a repository holds is found out by building it.
         if (old.Deployment is not null) site = site with { PhysicalPath = old.PhysicalPath, Type = old.Type, Deployment = Clean(site.Deployment!) with { Folder = old.Deployment.Folder } };
         if (site.Type == SiteType.Proxy) site = site with { ForwardTo = site.ForwardTo.Trim() };
+        site = site with { PathRules = [.. site.PathRules.OrderBy(r => r.Path, StringComparer.OrdinalIgnoreCase)] };
         var what = site.Bindings.SequenceEqual(old.Bindings) ? "" : "the bindings of ";
         await ApplyAsync(With(config, site), $"Changed {what}site '{site.Name}'");
         return site;

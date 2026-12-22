@@ -50,6 +50,8 @@ public sealed class ControlException(string message, Exception? inner = null) : 
 /// <summary>Talks to Karen over a local socket or named pipe; nothing listens on the network.</summary>
 public sealed class ControlClient : IDisposable
 {
+    /// <summary>An older manager does not know every setting, and would remove what it does not know. So the server only takes changes from its own version.</summary>
+    public const string VersionHeader = "ModernIIS-Version";
     private readonly HttpClient _http;
 
     public ControlClient(string endpoint)
@@ -71,6 +73,7 @@ public sealed class ControlClient : IDisposable
             },
         })
         { BaseAddress = new Uri("http://karen/"), Timeout = TimeSpan.FromSeconds(15) };
+        _http.DefaultRequestHeaders.Add(VersionHeader, Release.Own.ToString());
     }
 
     public Task<ServerState> GetStateAsync() => Send<ServerState>(HttpMethod.Get, "state");

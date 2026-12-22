@@ -17,7 +17,8 @@ public sealed class MainWindow : Window
 {
     /// <summary>What the middle pane shows, for example a site or one of its features.</summary>
     private sealed record Location(string Page, int SiteId = 0);
-    private sealed record Feature(string Name, string Icon, Location Target);
+    /// <param name="Edit">Opens a dialog instead of a page.</param>
+    private sealed record Feature(string Name, string Icon, Location? Target, Func<SiteConfig, Dialog>? Edit = null);
     private sealed record ActionLink(string Text, string? Icon = null, Func<Task>? Run = null, bool Enabled = true)
     {
         public static ActionLink Header(string text) => new(text);
@@ -53,6 +54,7 @@ public sealed class MainWindow : Window
     private DeploymentItem[] _deployments = [];
     private string[] _log = [];
     private Dashboard? _dashboard;
+    private ComponentsPage? _components;
     private Statistics? _statistics;
     private readonly bool _startServer;
     private string _logVersion = "latest";
@@ -91,8 +93,17 @@ public sealed class MainWindow : Window
     private Control BuildLayout()
     {
         var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
+        if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
         var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
         var help = new MenuItem { Header = "_Help", Items = { MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nWeb server management the way it used to be.")) } };
+
+        if (Setup.IsPacked)
+        {
+            var automatic = new MenuItem { Header = "Look for Updates _Every Day", ToggleType = MenuItemToggleType.CheckBox, IsChecked = Updates.Automatic };
+            automatic.Click += (_, _) => Updates.Automatic = automatic.IsChecked;
+            help.Items.Insert(0, MenuEntry("_Check for Updates...", () => _ = CheckForUpdatesAsync()));
+            help.Items.Insert(1, automatic);
+        }
 
         var address = new Border
         {
@@ -202,14 +213,29 @@ public sealed class MainWindow : Window
 
     private async Task OpenAsync()
     {
+        // The window is there at once. What is missing can be installed from it.
+        if (Setup.IsNeeded) _location = new("components");
         ShowPage();
         await RefreshAsync();
-        if (_state is null && _startServer)
+        if (_state is null && _startServer && !Setup.IsNeeded)
         {
             try { await StartServerAsync(); }
             catch (ControlException e) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
         }
         _timer.Start();
+        await Updates.CheckDailyAsync();
+        UpdateContent();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            await Updates.CheckAsync();
+            if (Updates.Available is null) await MessageDialog.ShowAsync(this, "Updates", $"Version {Release.Own} is the newest version.");
+            else { Go(new("components")); UpdateContent(); }
+        }
+        catch (SetupException e) { await MessageDialog.ShowAsync(this, "Updates", e.Message); }
     }
 
     private async Task StartServerAsync()
@@ -268,6 +294,7 @@ public sealed class MainWindow : Window
         _back.IsEnabled = _past.Count > 0;
         _forward.IsEnabled = _future.Count > 0;
         _list = null;
+        _components = null;
         _dashboard = null;
         _statistics = null;
         _rows = Array.Empty<object>();
@@ -276,7 +303,8 @@ public sealed class MainWindow : Window
             "server" => Features(
                 new("Application Pools", "pools", new("pools")), new("Sites", "globe", new("sites")),
                 new("Server Certificates", "certificate", new("certificates")), new("Worker Processes", "workers", new("workers")),
-                new("Configuration History", "history", new("history")), new("Event Log", "events", new("events"))),
+                new("Configuration History", "history", new("history")), new("Event Log", "events", new("events")), new("Components", "components", new("components"))),
+            "components" => _components = new ComponentsPage(StartServerAsync, () => { Setup.OpenInstalled(); Close(); }),
             "site" => Features([.. SiteFeatures()]),
             "deployments" => _list = List(row => ShowLog(((DeploymentRow)row).Id), ("Time", "Time", 130), ("Version", "Commit", 75), ("Description", "Message", 0), ("Status", "Status", 190)),
             "deploylog" => _list = List(null, ("Line", "Line", 50), ("Text", "Text", 0)),
@@ -294,6 +322,10 @@ public sealed class MainWindow : Window
     private IEnumerable<Feature> SiteFeatures()
     {
         var site = CurrentSite?.Config;
+        if (site?.Type == SiteType.Proxy) yield return new("Reverse Proxy", "proxy", null, s => new ReverseProxyDialog(_control, s));
+        yield return new("Path Rules", "rules", null, s => new PathRulesDialog(_control, s));
+        yield return new("HTTP Headers", "headers", null, s => new HeadersDialog(_control, s));
+        yield return new("IP Address Restrictions", "restrict", null, s => new AddressesDialog(_control, s));
         if (site?.Deployment is not null) yield return new("Deployments", "deploy", _location with { Page = "deployments" });
         if (site?.Type != SiteType.Proxy) yield return new("Console Output", "console", _location with { Page = "output" });
         if (site?.Type != SiteType.Proxy) yield return new("Worker Process", "workers", _location with { Page = "workers" });
@@ -312,10 +344,11 @@ public sealed class MainWindow : Window
         UpdateHeading();
         if (_list is not null) UpdateList();
         _dashboard?.Show(_statistics);
+        _components?.Show(_state);
         UpdateActions();
-        _body.IsVisible = _state is not null;
+        _body.IsVisible = _state is not null || _components is not null;
         _status.Text = _state is null ? (_connectionProblem is null ? "Connecting..." : "Not connected")
-            : _state.Proxy == RunState.Started ? "Ready" : "The proxy is restarting...";
+            : _state.Proxy == RunState.Started ? Updates.Available is { } newer ? $"Ready. Version {newer} is available: see Components." : "Ready" : "The proxy is restarting...";
     }
 
     private DataGrid List(Action<object>? open, params (string, string, double)[] columns)
@@ -349,7 +382,13 @@ public sealed class MainWindow : Window
         list.DoubleTapped += (_, _) => Open();
         list.KeyDown += (_, e) => { if (e.Key == Key.Enter) Open(); };
         list.SelectionChanged += (_, _) => UpdateActions();
-        void Open() { if (list.SelectedItem is Feature feature) Go(feature.Target); }
+        void Open()
+        {
+            if (list.SelectedItem is not Feature feature) return;
+            if (feature.Target is { } target) Go(target);
+            else if (CurrentSite?.Config is { } site) _ = EditAsync(feature.Edit!(site));
+        }
+        async Task EditAsync(Dialog dialog) { await dialog.ShowDialog<bool?>(this); await RefreshAsync(); }
 
         _dashboard = new Dashboard(() => _ = RefreshAsync());
         return new DockPanel { Children = { Group("Overview").DockTo(Dock.Top), _dashboard.DockTo(Dock.Top), Group("Modern IIS").DockTo(Dock.Top), list } };
@@ -361,7 +400,7 @@ public sealed class MainWindow : Window
     {
         var site = CurrentSite;
         var machine = _state?.Machine.ToUpperInvariant() ?? Environment.MachineName.ToUpperInvariant();
-        var (icon, title) = _state is null ? ("server", $"{machine} Home") : _location.Page switch
+        var (icon, title) = _location.Page == "components" ? ("components", "Components") : _state is null ? ("server", $"{machine} Home") : _location.Page switch
         {
             "server" => ("server", $"{machine} Home"), "sites" => ("globe", "Sites"), "pools" => ("pools", "Application Pools"),
             "site" => ("globe", $"{site?.Config.Name} Home"), "workers" => ("workers", "Worker Processes"),
@@ -373,7 +412,7 @@ public sealed class MainWindow : Window
         var pool = PoolOf(site);
         var deployment = site?.Deployment;
         var busy = deployment?.Step is { } step ? $"Updating: {step}..." : null;
-        _problem.Text = _connectionProblem ?? busy ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
+        _problem.Text = (_components is null ? _connectionProblem : "") ?? busy ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
         _problem.Foreground = Brush.Parse(busy is null ? "#A80000" : "#1E395B");
         _problem.IsVisible = _problem.Text != "";
 
@@ -459,7 +498,8 @@ public sealed class MainWindow : Window
         if (_state is null)
         {
             links.Add(new("Try to connect again", "restart", RefreshAsync));
-            if (LocalServer.CanStart) links.AddRange([ActionLink.Header("Manage Server"), new("Start", "start", StartServerAsync)]);
+            links.Add(new("View Components", "components", () => Visit(new("components"))));
+            if (LocalServer.CanStart && !Setup.IsNeeded) links.AddRange([ActionLink.Header("Manage Server"), new("Start", "start", StartServerAsync)]);
         }
         else
         {

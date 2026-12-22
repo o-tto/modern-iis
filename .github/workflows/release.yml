@@ -1,0 +1,71 @@
+# Makes the files that people download, and tries them on real machines.
+#   A tag such as v1.2.0 publishes them:  git tag v1.2.0 && git push origin v1.2.0
+#   The button "Run workflow" does everything except publishing.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+  package:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64, file: ModernIIS.exe }
+          - { os: ubuntu-latest, rid: linux-x64, file: ModernIIS }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Make the file
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version=()
+          if [ -n "$TAG" ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "A version looks like v1.2.0, not $TAG."; exit 1; }
+            version=("-p:Version=${TAG#v}")
+          fi
+          dotnet msbuild build/release.proj -p:Rid=${{ matrix.rid }} "${version[@]}" -nologo -v:m
+      - name: Install, crash, update and remove it (Windows)
+        if: runner.os == 'Windows'
+        run: bash build/check.sh
+      - name: Install, crash, update and remove it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install --yes acl
+          sudo CI=true bash build/check.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.rid }}
+          path: release/${{ matrix.rid }}/${{ matrix.file }}
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+      # A draft first, so that nobody finds a version that has only one of its files.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --draft --title "Modern IIS ${TAG#v}" --generate-notes files/win-x64/ModernIIS.exe files/linux-x64/ModernIIS
+          gh release edit "$TAG" --draft=false --latest

@@ -6,3 +6,5 @@ obj/
 TestResults/
 /data/
 /app/
+/release/
+/build/obj/

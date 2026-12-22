@@ -4,18 +4,44 @@ The IIS you remember, for modern .NET apps, on Windows and Linux. Put your publi
 
 ![Modern IIS Manager](docs/manager.png)
 
-**Status: early.** It is meant for trying out, not for important sites on the internet yet: there is no installer, no request log, and on Windows apps run under your own account.
+**Status: early.** It is meant for trying out, not for important sites on the internet yet: there is no request log, and on Windows all apps share one account.
 
-## Try it
+## Install
+
+There is one file, for Windows and for Linux with systemd, such as Linux Mint. Nothing else is needed; .NET is inside.
+
+- **Windows:** open `ModernIIS.exe`.
+- **Linux:** open `ModernIIS`. After a download, first allow it to run: right-click, **Properties > Permissions**, or `chmod +x ModernIIS`.
+
+The manager opens at once and shows **Components**: what is installed and what is running. Choose **Install** next to the server, and give permission once. It tells where everything goes, and whether it updates something that is already there, before it does anything. In a terminal, `ModernIIS --install` does the same. The server then runs in the background and starts together with the computer, before anybody signs in. The manager is in the menu of your system, so you can delete the file.
+
+Git, the .NET SDK and Node.js are only needed to build sites from GitHub. The same page installs them for you.
+
+**Update:** the manager looks for a new version once a day and shows it under **Components**. Choose **Update** there, or download the new file and open it. The daily look can be turned off in the **Help** menu.
+
+Your settings are safe during an update:
+
+- Before anything stops, the new version checks that it can read them. If not, nothing changes.
+- A copy of the settings and certificates is kept in the folder `backups`.
+- When the new version does not work, the old one and its settings are put back by themselves.
+- An older version never replaces a newer one.
+
+**Remove:** **File > Remove Modern IIS**, or the apps in the settings of Windows. Sites and settings stay on the computer.
+
+Good to know:
+
+- The server has its own account, which cannot open your files. The manager asks to give it access to the folder of each new site. Apps may write in their folder; static sites are only read.
+- Whoever installs it can use the manager as a normal user.
+- Sites that you made with `run.cmd` or `run.sh` are copied when you install.
+- On Windows, the firewall keeps other computers out until you allow them. Run this as administrator: `netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"`
+
+## Build it yourself
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
-- Linux: `./run.sh`
-- Windows: `run.cmd`
-
-The manager starts the server in the background, without a window. The sites keep running when you close the manager; use **Stop** under **Manage Server** to stop them. After a reboot they start again when you open the manager. To update Modern IIS, get the new code and run the script again.
-
-Then publish an app with `dotnet publish`, choose **Add Website...** and select its publish folder. On Linux, ports below 1024 only work when the server runs as root, so use a port such as 8080 when trying it out.
+- `dotnet msbuild build/release.proj` makes both files, in the folder `release`.
+- To publish a version, push a tag: `git tag v1.2.0`, then `git push origin v1.2.0`. GitHub tests it, makes both files, and installs, updates and removes them on Windows and Linux. Only when all of that works, they appear under **Releases**. The button **Run workflow** does the same without publishing.
+- `run.cmd` or `./run.sh` runs it without installing, for working on Modern IIS itself. The sites stop when you sign out.
 
 ## What works
 
@@ -27,10 +53,24 @@ Then publish an app with `dotnet publish`, choose **Add Website...** and select 
 - Static sites, including single-page apps, and an optional redirect from http to https
 - Configuration history: undo any change, or go back to an earlier version
 - Sites straight from GitHub: build, update and go back to an earlier version from the manager
-- Reverse proxy sites that pass their visitors to another server
+- Reverse proxy sites, with one or more servers behind them: taking turns, least busy or failover, health checks and sticky sessions
+- Path rules: send a part of a site, such as `/api`, to another server
+- HTTP headers and IP address restrictions per site
 - Requests and average response time of the last minute, hour, day and week, for the server and per site
 - Environment variables per pool, plus those in the app's `web.config`
 - Live console output, events and worker processes in the manager
+
+## What to put in a site
+
+| You have | Choose | Folder |
+|---|---|---|
+| Plain HTML | Folder on this machine | the folder with `index.html` |
+| Vue, React, Angular or Svelte | Folder on this machine | the result of `npm run build`, usually `dist`. Turn on **Single-page app** in Basic Settings if it has its own addresses |
+| ASP.NET Core: Razor, MVC, Blazor, or an API with a front end inside | Folder on this machine | the result of `dotnet publish` |
+| Source code of any of these | GitHub repository | found and built for you |
+| Something that already runs, such as Node.js | Another web server (reverse proxy) | its address, such as `http://localhost:3000` |
+
+A front end and an API that are separate can share one site: add the front end as a site, and a path rule that sends `/api` to the API.
 
 ## HTTPS
 
@@ -47,8 +87,8 @@ Choose **GitHub repository** in **Add Website...** and enter `owner/name`. This 
 - The site stays available during the build. Visitors only wait while the files are replaced and the app starts.
 - A version that does not build is not installed. When a new version does not start, the previous one is put back.
 - Files that the app made itself, such as a database or uploads, stay. So do files that you changed on the server, such as `appsettings.json`; the build log lists them. Going back to an earlier version does not undo changes to a database.
-- Private repositories need a token that can only read them: **GitHub Access** on the server page. Without one, git uses your own login if it has it.
-- A build runs code from the repository. As root on Linux it runs as the restricted account `modern-iis-build`; otherwise it runs under your own account. Only add repositories you trust.
+- Private repositories need a token that can only read them: **GitHub Access** on the server page. Only with `run.cmd` or `run.sh` can git use your own login instead.
+- A build runs code from the repository. The installed server does that with a restricted account: its own on Windows, `modern-iis-build` on Linux. With `run.cmd` or `run.sh` it is your own account. Only add repositories you trust.
 
 ## Behind another server
 
@@ -83,15 +123,16 @@ Everything is in one folder; the configuration is `modern-iis.json`.
 
 | | Folder |
 |---|---|
-| Linux, normal user | `~/.local/share/modern-iis` |
-| Linux, root | `/var/lib/modern-iis` |
-| Windows | `%LOCALAPPDATA%\ModernIIS` |
+| Linux, `run.sh` | `~/.local/share/modern-iis` |
+| Linux, installed | `/var/lib/modern-iis` |
+| Windows, installed | `C:\ProgramData\ModernIIS` |
+| Windows, `run.cmd` | `%LOCALAPPDATA%\ModernIIS` |
 
-Certificates and their keys are in `certificates`, earlier configurations in `history`. Keep both private: old configurations contain your environment variables too. Sites from GitHub are in `sites`, including the data of the apps, so include that folder in your backup. `deployments` only holds source code, earlier versions and build logs. `logs` holds the events of the last two weeks.
+Certificates and their keys are in `certificates`, earlier configurations in `history`, and copies from before each update in `backups`. Keep both private: old configurations contain your environment variables too. Sites from GitHub are in `sites`, including the data of the apps, so include that folder in your backup. `deployments` only holds source code, earlier versions and build logs. `logs` holds the events of the last two weeks.
 
 Set `MODERNIIS_DATA` to use another folder. After editing the file by hand, choose **Configuration History > Reload File**.
 
-As root on Linux, Karen creates three restricted accounts: `modern-iis-app` for the apps, `modern-iis-proxy` for the proxy and `modern-iis-build` for builds. Members of the group `modern-iis-admins` may use the manager. They can run any program as `modern-iis-app`, so only add people you trust.
+On Linux, the installed server creates three restricted accounts: `modern-iis-app` for the apps, `modern-iis-proxy` for the proxy and `modern-iis-build` for builds. Members of the group `modern-iis-admins` may use the manager. They can run any program as `modern-iis-app`, so only add people you trust.
 
 ## Tests
 
@@ -103,4 +144,4 @@ The Let's Encrypt test runs against [Pebble](https://github.com/letsencrypt/pebb
 
 ## Next
 
-Request logs, scheduled and memory-based recycling and a command-line tool. After that: rewrite rules, alerts and installers.
+Request logs, scheduled and memory-based recycling and a command-line tool. After that: rewrite rules and alerts.

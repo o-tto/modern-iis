@@ -11,7 +11,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace ModernIIS.Runkle;
 
 /// <summary>Handles one request: find the site, pass it to the app or to another server, or explain why not.</summary>
-public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter meter) : IDisposable
+public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter meter, Servers servers) : IDisposable
 {
     // Marks requests that went through this process, to notice a site that forwards to itself.
     private static readonly string Mark = "modern-iis-" + Guid.NewGuid().ToString("N")[..12];
@@ -27,7 +27,8 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     public void Replace(RoutingTable table)
     {
         _trusted = Visitor.ParseTrusted(table.TrustedProxies);
-        var wanted = table.Sites.Where(s => s.ForwardTo is not null).Select(s => s.ForwardAuthority ?? "").ToHashSet();
+        servers.Replace(table);
+        var wanted = table.Sites.Where(s => s.ForwardTo is not null).Select(s => s.ForwardAuthority ?? "").Append("").ToHashSet(); // path rules use the public authorities
         // Not disposed: requests may still be using it.
         foreach (var gone in _remote.Keys.Where(k => !wanted.Contains(k))) _remote.TryRemove(gone, out _);
     }
@@ -42,7 +43,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         ConnectTimeout = TimeSpan.FromSeconds(5),
     };
 
-    private HttpMessageInvoker RemoteClient(string authority) => _remote.GetOrAdd(authority, static pem =>
+    internal HttpMessageInvoker RemoteClient(string authority) => _remote.GetOrAdd(authority, static pem =>
     {
         var handler = Handler();
         handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5); // notices a changed DNS record
@@ -105,42 +106,74 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     private async Task AnswerAsync(HttpContext context, SiteRoute site)
     {
         var visitor = Visitor.Of(context.Connection.RemoteIpAddress, context.Request.Headers, context.Request.Scheme, context.Request.Host.Value ?? "", _trusted);
+        var traffic = site.Traffic ?? SiteTraffic.Plain;
+        if (traffic.AllowedAddresses.Count > 0 && !servers.MayVisit(traffic, visitor.Address))
+        {
+            await ErrorAsync(context, 403, "Forbidden", "You do not have permission to view this website from this address.");
+            return;
+        }
+        if (traffic.ResponseHeaders.Count > 0) context.Response.OnStarting(() => { SetHeaders(context.Response.Headers, traffic.ResponseHeaders); return Task.CompletedTask; });
+        var rule = traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
         if (site.RedirectToHttps && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
         {
             // Temporary and keeping the method, because browsers would remember a permanent redirect after you turn it off.
             context.Response.StatusCode = 307;
             context.Response.Headers.Location = target;
         }
-        else if (site.State != RunState.Started) await ErrorAsync(context, 503, "Service Unavailable", "The service is unavailable.");
-        else if (site.ForwardTo is not null && context.Request.Headers.Via.Any(v => v?.Contains(Mark, StringComparison.Ordinal) == true))
+        else if (rule is null && site.State != RunState.Started) await ErrorAsync(context, 503, "Service Unavailable", "The service is unavailable.");
+        else if ((site.ForwardTo ?? rule?.ForwardTo) is not null && context.Request.Headers.Via.Any(v => v?.Contains(Mark, StringComparison.Ordinal) == true))
             await ErrorAsync(context, 508, "Loop Detected", "This website forwards to itself.");
+        else if (rule is not null || site.ForwardTo is not null) await RemoteAsync(context, site, traffic, rule, visitor);
         else
         {
-            var remote = site.ForwardTo is not null;
-            var error = await forwarder.SendAsync(context, site.ForwardTo ?? $"http://127.0.0.1:{site.Port}", remote ? RemoteClient(site.ForwardAuthority ?? "") : _client, Request, new Transformer(visitor, remote));
+            var error = await forwarder.SendAsync(context, $"http://127.0.0.1:{site.Port}", _client, Request, new Transformer(visitor, traffic, remote: false));
             if (error != ForwarderError.None && !context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
             {
-                if (remote && context.Response.StatusCode >= 500)
-                {
-                    LogRemoteProblem(site, context.GetForwarderErrorFeature()?.Exception);
-                    await ErrorAsync(context, context.Response.StatusCode == 504 ? 504 : 502, "Bad Gateway", "The server behind this website did not answer.");
-                }
-                else if (context.Response.StatusCode == 504) await ErrorAsync(context, 504, "Gateway Timeout", "The application took too long to answer.");
+                if (context.Response.StatusCode == 504) await ErrorAsync(context, 504, "Gateway Timeout", "The application took too long to answer.");
                 else if (context.Response.StatusCode >= 500) await ErrorAsync(context, 502, "Bad Gateway", "The application stopped before it answered.");
             }
         }
     }
 
-    private long _lastProblem;
-
-    /// <summary>For the event log; at most once per minute, because every request fails while the other server is away.</summary>
-    private void LogRemoteProblem(SiteRoute site, Exception? problem)
+    /// <summary>Tries the next server when one is down, unless the visitor sent something that may have arrived already.</summary>
+    private async Task RemoteAsync(HttpContext context, SiteRoute site, SiteTraffic traffic, PathRule? rule, Visitor visitor)
     {
-        var now = Environment.TickCount64;
-        var last = Interlocked.Read(ref _lastProblem);
-        if (last != 0 && now - last < 60_000 || Interlocked.CompareExchange(ref _lastProblem, now, last) != last) return;
-        while (problem?.InnerException is { } inner) problem = inner;
-        Console.Error.WriteLine($"{site.ForwardTo} did not answer. {problem?.Message}");
+        var tried = new HashSet<Server>();
+        var options = rule is null ? traffic.Forwarding : new ForwardingConfig();
+        var request = Request with { ActivityTimeout = TimeSpan.FromSeconds(options.TimeoutSeconds) };
+        while (true)
+        {
+            var server = rule is null ? servers.Choose(context, site, options, tried) : servers.Get(rule.ForwardTo);
+            tried.Add(server);
+            ForwarderError error;
+            var began = Stopwatch.GetTimestamp();
+            server.Enter();
+            try { error = await forwarder.SendAsync(context, server.Address, RemoteClient(rule is null ? site.ForwardAuthority ?? "" : ""), request, new Transformer(visitor, traffic, remote: true, options.UseServerName, rule is { RemovePath: true } ? rule.Path : null)); }
+            finally { server.Leave(); }
+            if (error == ForwarderError.None) { server.Works(); return; }
+            if (context.RequestAborted.IsCancellationRequested || context.Response.HasStarted) return;
+            var status = context.Response.StatusCode;
+            if (status < 500) return; // the visitor did something wrong
+            var problem = context.GetForwarderErrorFeature()?.Exception;
+            while (problem?.InnerException is { } inner) problem = inner;
+            // A machine that is switched off does not refuse a connection, it just never reacts. That takes less than the time limit.
+            var slow = status == 504 && Stopwatch.GetElapsedTime(began) >= request.ActivityTimeout;
+            if (!slow) server.Fails(status == 504 ? "It does not react." : problem?.Message ?? "It broke off the connection.");
+            var harmless = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method);
+            var bodyless = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody != true;
+            if (rule is null && !slow && harmless && bodyless && !context.WebSockets.IsWebSocketRequest && servers.HasOther(site, options, tried))
+            {
+                context.Response.Clear();
+                continue;
+            }
+            await ErrorAsync(context, status == 504 ? 504 : 502, status == 504 ? "Gateway Timeout" : "Bad Gateway", "The server behind this website did not answer.");
+            return;
+        }
+    }
+
+    private static void SetHeaders(IHeaderDictionary headers, IReadOnlyDictionary<string, string> wanted)
+    {
+        foreach (var (name, value) in wanted) if (value == "") headers.Remove(name); else headers[name] = value;
     }
 
     /// <summary>The same address on the https binding that fits this host name, or else on the first one.</summary>
@@ -176,12 +209,23 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     }
 
     /// <summary>The app sees the original host name and the real visitor. Values sent by the visitor are replaced, not trusted.</summary>
-    private sealed class Transformer(Visitor visitor, bool remote) : HttpTransformer
+    private sealed class Transformer(Visitor visitor, SiteTraffic traffic, bool remote, bool useServerName = false, string? removePath = null) : HttpTransformer
     {
         public override async ValueTask TransformRequestAsync(HttpContext context, HttpRequestMessage request, string destination, CancellationToken token)
         {
             await base.TransformRequestAsync(context, request, destination, token);
-            request.Headers.Host = context.Request.Host.Value;
+            request.Headers.Host = useServerName ? null : context.Request.Host.Value;
+            if (removePath is not null)
+            {
+                context.Request.Path.StartsWithSegments(removePath, out var rest);
+                request.RequestUri = RequestUtilities.MakeDestinationAddress(destination, rest.HasValue ? rest : "/", context.Request.QueryString);
+            }
+            foreach (var (name, value) in traffic.RequestHeaders)
+            {
+                request.Headers.Remove(name);
+                request.Content?.Headers.Remove(name);
+                if (value != "" && !request.Headers.TryAddWithoutValidation(name, value)) request.Content?.Headers.TryAddWithoutValidation(name, value);
+            }
             foreach (var header in new[] { "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Prefix", "Forwarded" }) request.Headers.Remove(header);
             request.Headers.TryAddWithoutValidation("X-Forwarded-For", visitor.Address);
             request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", visitor.Scheme);

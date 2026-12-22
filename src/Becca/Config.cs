@@ -34,6 +34,21 @@ public sealed record SiteConfig
     /// <summary>Proxy sites only: a certificate authority (PEM) to trust for that server, besides the public ones.</summary>
     public string ForwardAuthority { get; init; } = "";
 
+    /// <summary>Proxy sites only: more servers with the same content, and how to work with them.</summary>
+    public ForwardingConfig Forwarding { get; init; } = new();
+
+    /// <summary>Parts of the site that another server answers, such as /api. The longest path that fits wins.</summary>
+    public IReadOnlyList<PathRule> PathRules { get; init; } = [];
+
+    /// <summary>Added to every answer. An empty value removes the header.</summary>
+    public IReadOnlyDictionary<string, string> ResponseHeaders { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Added to every request before the app or the other server gets it. An empty value removes the header.</summary>
+    public IReadOnlyDictionary<string, string> RequestHeaders { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Addresses or ranges that may visit the site. Empty lets everybody in.</summary>
+    public IReadOnlyList<string> AllowedAddresses { get; init; } = [];
+
     /// <summary>Set when the site is built from a Git repository. Its folder then belongs to Modern IIS.</summary>
     public DeploymentConfig? Deployment { get; init; }
 
@@ -42,6 +57,33 @@ public sealed record SiteConfig
 
     /// <summary>Follows the Start and Stop actions, so a stopped site stays stopped after a reboot.</summary>
     public bool AutoStart { get; init; } = true;
+}
+
+/// <summary>RoundRobin takes turns. LeastBusy picks the server with the fewest open requests. Failover only uses the next server when the ones before it are down.</summary>
+public enum Balancing { RoundRobin, LeastBusy, Failover }
+
+public sealed record ForwardingConfig
+{
+    /// <summary>Besides the first one, which is in ForwardTo.</summary>
+    public IReadOnlyList<string> MoreServers { get; init; } = [];
+    public Balancing Balancing { get; init; } = Balancing.RoundRobin;
+    /// <summary>Keeps a visitor on the same server with a cookie, for apps that remember visitors in memory.</summary>
+    public bool Sticky { get; init; }
+    /// <summary>An address such as /health that is asked every 10 seconds. Empty only notices a server that does not answer visitors.</summary>
+    public string HealthPath { get; init; } = "";
+    /// <summary>How long the other server may be silent.</summary>
+    public int TimeoutSeconds { get; init; } = 120;
+    /// <summary>The other server sees its own name instead of the one that the visitor typed.</summary>
+    public bool UseServerName { get; init; }
+}
+
+public sealed record PathRule
+{
+    /// <summary>Such as /api. Also covers everything below it.</summary>
+    public required string Path { get; init; }
+    public required string ForwardTo { get; init; }
+    /// <summary>/api/users arrives as /users.</summary>
+    public bool RemovePath { get; init; }
 }
 
 public sealed record DeploymentConfig

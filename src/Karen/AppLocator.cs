@@ -44,7 +44,7 @@ internal static class AppLocator
         {
             var (webConfigName, environment) = ReadWebConfig(folder);
             var name = webConfigName ?? FindSingleApp(folder);
-            var root = Dotnet.FindRoot();
+            var roots = Dotnet.Roots();
 
             using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, name + RuntimeConfig)));
             if (!runtime.RootElement.TryGetProperty("runtimeOptions", out var options)) options = runtime.RootElement;
@@ -54,11 +54,11 @@ internal static class AppLocator
                 if (!File.Exists(program)) throw new AppNotFoundException($"{name} is a self-contained app, but it was not published for this operating system.");
                 if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(program) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0)
                     throw new AppNotFoundException($"{program} is not executable. Run: chmod +x \"{program}\"");
-                return new(program, [], environment, root ?? "");
+                return new(program, [], environment, roots.FirstOrDefault() ?? "");
             }
 
-            if (root is null) throw new AppNotFoundException("The app needs the ASP.NET Core Runtime, but .NET is not installed on this machine.");
-            if (Dotnet.FindMissingRuntime(root, options) is { } missing) throw new AppNotFoundException(missing);
+            if (roots.Count == 0) throw new AppNotFoundException("The app needs the ASP.NET Core Runtime, but .NET is not installed on this machine.");
+            if (roots.FirstOrDefault(r => Dotnet.FindMissingRuntime(r, options) is null) is not { } root) throw new AppNotFoundException(Dotnet.FindMissingRuntime(roots[0], options)!);
             return new(Dotnet.Executable(root), [Path.Combine(folder, name + ".dll")], environment, root);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or XmlException or InvalidOperationException or KeyNotFoundException)

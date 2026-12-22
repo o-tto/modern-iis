@@ -216,6 +216,21 @@ internal sealed class PathField : Grid
 
     public string Value => _path.Text?.Trim() ?? "";
 
+    /// <summary>The installed service has its own account, which cannot open the folders of a user by itself.</summary>
+    public async Task OfferAccessAsync()
+    {
+        if (!Locations.UsesService || !Path.IsPathFullyQualified(Value) || Path.GetPathRoot(Value) == Value) return;
+        try
+        {
+            if (!Directory.Exists(Value) || InstalledService.HasAccess(Value)) return;
+            var window = (Window)TopLevel.GetTopLevel(this)!;
+            if (await MessageDialog.AskAsync(window, window.Title!, $"Modern IIS runs under its own account, which cannot use {Value} yet. Give it access to this folder?"))
+                InstalledService.GiveAccess(Value);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Principal.IdentityNotMappedException)
+        { throw new ConfigException($"The service could not get access to {Value}: {e.Message}"); }
+    }
+
     private async Task BrowseAsync()
     {
         var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new() { Title = "Select the folder of the published app" });
@@ -383,6 +398,7 @@ internal sealed class AddWebsiteDialog : Dialog
         // Before the binding, which can make a certificate.
         if (_source.SelectedIndex == 1 && _repository.Value.Repository == "") throw new ConfigException("Enter the repository, for example owner/name.");
         if (_source.SelectedIndex == 2 && _forward.Target == "") throw new ConfigException("Enter the address of the other server, such as http://10.8.0.2:8080.");
+        if (_source.SelectedIndex == 0) await _path.OfferAccessAsync();
         var binding = await _binding.ReadAsync();
         Result = await _control.AddSiteAsync(_source.SelectedIndex switch
         {
@@ -424,12 +440,18 @@ internal sealed class BasicSettingsDialog : Dialog
         SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }), Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type), _singlePage, _redirect));
     }
 
-    protected override async Task SaveAsync() => Result = await _control.UpdateSiteAsync(_forward is not null
+    protected override async Task SaveAsync()
+    {
+        if (_forward is null && _site.Deployment is null) await _path.OfferAccessAsync();
+        Result = await _control.UpdateSiteAsync(Changed());
+    }
+
+    private SiteConfig Changed() => _forward is not null
         ? _site with { Name = _name.Text?.Trim() ?? "", ForwardTo = _forward.Target, ForwardAuthority = _forward.Authority, RedirectToHttps = _redirect.IsChecked == true }
         : _site with
     {
         Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value, Type = (SiteType)_type.SelectedIndex, SinglePageApp = _type.SelectedIndex == 1 && _singlePage.IsChecked == true, RedirectToHttps = _redirect.IsChecked == true,
-    });
+    };
 }
 
 internal sealed class EditBindingDialog : Dialog

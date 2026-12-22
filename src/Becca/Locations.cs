@@ -31,9 +31,16 @@ public sealed record Locations(string Data, string ControlEndpoint)
             : At(UserData);
     }
 
+    /// <summary>The background service, which belongs to the machine and not to a user.</summary>
+    public static Locations ForService() => !OperatingSystem.IsWindows() ? new("/var/lib/modern-iis", SystemSocket) : At(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ModernIIS"));
+
+    /// <summary>Whether <see cref="ForClient"/> leads to the installed background service.</summary>
+    public static bool UsesService => Environment.GetEnvironmentVariable(DataVariable) is not { Length: > 0 } && InstalledService.IsInstalled;
+
     /// <summary>Prefers the system-wide service over one started by this user.</summary>
     public static Locations ForClient()
     {
+        if (UsesService) return ForService();
         var hasCustom = Environment.GetEnvironmentVariable(DataVariable) is { Length: > 0 };
         return !hasCustom && File.Exists(SystemSocket) ? new("/var/lib/modern-iis", SystemSocket) : ForServer();
     }
@@ -42,7 +49,7 @@ public sealed record Locations(string Data, string ControlEndpoint)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         OperatingSystem.IsWindows() ? "ModernIIS" : "modern-iis");
 
-    private static Locations At(string data) => new(data, OperatingSystem.IsWindows()
+    public static Locations At(string data) => new(data, OperatingSystem.IsWindows()
         ? "ModernIIS.Karen." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data.ToUpperInvariant())))[..16]
         : Path.Combine(data, "run", "karen.sock"));
 }

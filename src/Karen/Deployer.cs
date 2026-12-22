@@ -250,6 +250,9 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         {
             // The build runs as the user who started Karen, with the tools and logins of that user.
             foreach (var (key, value) in mine) if (!new[] { "ASPNETCORE_", "DOTNET_", "MSBUILD", "MODERNIIS_" }.Any(p => key.StartsWith(p, StringComparison.OrdinalIgnoreCase))) environment[key] = value;
+            // Windows gives a service the search path from when the machine started, without tools that were installed later.
+            if (OperatingSystem.IsWindows())
+                environment["PATH"] = string.Join(';', new[] { environment.GetValueOrDefault("PATH", "") }.Concat(new[] { @"Git\cmd", "nodejs" }.Select(t => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), t)).Where(Directory.Exists)));
         }
         else
         {
@@ -262,7 +265,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = environment["DOTNET_NOLOGO"] = environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
         environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
         environment["CI"] = "true"; // tools then never ask questions
-        if (Dotnet.FindRoot() is { } root) environment["ASHBY_DOTNET"] = Dotnet.Executable(root);
+        if ((Dotnet.Roots().FirstOrDefault(r => Directory.Exists(Path.Combine(r, "sdk"))) ?? Dotnet.FindRoot()) is { } root) environment["ASHBY_DOTNET"] = Dotnet.Executable(root);
         return environment;
     }
 

@@ -6,11 +6,14 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
-    <!-- Contains only build telemetry. Nothing in this project should phone home. -->
+    <!-- Contains only build telemetry. Nothing in this project should phone home, except for the daily look at new versions; see Updates.cs. -->
     <PackageReference Include="Avalonia.BuildServices" Version="11.3.2" ExcludeAssets="all" PrivateAssets="all" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Simple" Version="12.1.6" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
     <ProjectReference Include="../Becca/Becca.csproj" />
+    <!-- The server, packed by build/release.proj. -->
+    <EmbeddedResource Condition="'$(Payload)' != ''" Include="$(Payload).zip" LogicalName="payload.zip" />
+    <EmbeddedResource Condition="'$(Payload)' != ''" Include="$(Payload).id" LogicalName="payload.id" />
   </ItemGroup>
 </Project>

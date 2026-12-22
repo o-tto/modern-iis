@@ -49,8 +49,10 @@ public static partial class ConfigValidator
             CheckName("Site", site.Name, errors);
             if (site.Id < 1 || !ids.Add(site.Id)) errors.Add($"Site '{site.Name}' needs a unique ID of 1 or higher.");
             if (!names.Add(site.Name)) errors.Add($"There are two sites named '{site.Name}'.");
+            CheckTraffic(site, errors);
             if (site.Type == SiteType.Proxy) CheckForwarding(site, errors);
             else if (!Path.IsPathFullyQualified(site.PhysicalPath)) errors.Add($"The physical path of site '{site.Name}' must be a full path.");
+            else if (site.Forwarding.MoreServers.Count > 0) errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to other servers. Use a path rule.");
             else if (site.ForwardTo != "" || site.ForwardAuthority != "") errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to another server.");
             if (site.Deployment is { } deployment) CheckDeployment(site, deployment, folders, errors);
             if (site.Type == SiteType.Proxy) { }
@@ -69,10 +71,38 @@ public static partial class ConfigValidator
         return errors;
     }
 
+    private static bool IsServer(string address) => Uri.TryCreate(address, UriKind.Absolute, out var target) && target.Scheme is "http" or "https" && target.Host != "" && target.UserInfo == "" && target.PathAndQuery == "/" && target.Fragment == "";
+
+    [GeneratedRegex(@"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")]
+    private static partial Regex HeaderPattern();
+
+    // These belong to the connection or say who the visitor is. Changing them breaks the site or lies to the app.
+    private static readonly string[] OwnHeaders = ["Host", "Connection", "Content-Length", "Transfer-Encoding", "Upgrade", "Via", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"];
+
+    private static void CheckTraffic(SiteConfig site, List<string> errors)
+    {
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rule in site.PathRules)
+        {
+            if (rule.Path.Length < 2 || rule.Path[0] != '/' || rule.Path[^1] == '/' || rule.Path.Contains("//") || rule.Path.Any(c => c <= ' ' || c is '?' or '#' or '*' or '%')) errors.Add($"Site '{site.Name}': '{rule.Path}' is not a path. Use something like /api.");
+            if (!paths.Add(rule.Path)) errors.Add($"Site '{site.Name}' has two rules for {rule.Path}.");
+            if (!IsServer(rule.ForwardTo)) errors.Add($"Site '{site.Name}': the rule for {rule.Path} needs the address of a server, such as http://localhost:3000, without a path.");
+        }
+        foreach (var (name, value) in site.ResponseHeaders.Concat(site.RequestHeaders))
+            if (!HeaderPattern().IsMatch(name) || value is null || value.Any(c => c is < ' ' or > '~')) errors.Add($"Site '{site.Name}': the header '{name}' is not valid.");
+            else if (OwnHeaders.Contains(name, StringComparer.OrdinalIgnoreCase)) errors.Add($"Site '{site.Name}': the header {name} is set by Modern IIS itself.");
+        foreach (var address in site.AllowedAddresses)
+            if (!IPAddress.TryParse(address, out _) && !IPNetwork.TryParse(address, out _)) errors.Add($"Site '{site.Name}': '{address}' is not an IP address or a range such as 192.168.1.0/24.");
+    }
+
     private static void CheckForwarding(SiteConfig site, List<string> errors)
     {
-        if (!Uri.TryCreate(site.ForwardTo, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") || target.Host == "" || target.UserInfo != "" || target.PathAndQuery != "/" || target.Fragment != "")
-            errors.Add($"Site '{site.Name}' needs the address of the other server, such as http://10.8.0.2:8080, without a path.");
+        var servers = site.Forwarding.MoreServers.Prepend(site.ForwardTo).ToList();
+        foreach (var server in servers.Where(s => !IsServer(s)))
+            errors.Add($"Site '{site.Name}' needs the address of the other server, such as http://10.8.0.2:8080, without a path. '{server}' is not one.");
+        if (servers.Distinct(StringComparer.OrdinalIgnoreCase).Count() < servers.Count) errors.Add($"Site '{site.Name}' lists the same server twice.");
+        if (site.Forwarding.HealthPath is not "" and var health && (health[0] != '/' || health.StartsWith("//", StringComparison.Ordinal) || health.Any(c => c <= ' '))) errors.Add($"Site '{site.Name}': the health check needs an address such as /health.");
+        if (site.Forwarding.TimeoutSeconds is < 1 or > 86400) errors.Add($"Site '{site.Name}': the time limit must be between 1 and 86400 seconds.");
         if (site.PhysicalPath != "" || site.ApplicationPool != "" || site.Deployment is not null) errors.Add($"Site '{site.Name}' forwards to another server, so it has no folder and no application pool.");
         if (site.ForwardAuthority == "") return;
         try
