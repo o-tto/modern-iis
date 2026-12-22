@@ -16,6 +16,8 @@ internal sealed class Accounts
 
     public Account? App { get; private init; }
     public Account? Proxy { get; private init; }
+    /// <summary>Runs the code in repositories while they are built, so it cannot touch the running apps.</summary>
+    public Account? Build { get; private init; }
     public uint? AdminGid { get; private init; }
     public string AppName => App?.Name ?? Environment.UserName;
 
@@ -29,7 +31,7 @@ internal sealed class Accounts
         }
         if (!Environment.IsPrivilegedProcess) return new Accounts();
         if (FindGid(AdminGroup) is null) Execute("groupadd", "--system", AdminGroup);
-        return new Accounts { App = Ensure("modern-iis-app"), Proxy = Ensure("modern-iis-proxy"), AdminGid = FindGid(AdminGroup) };
+        return new Accounts { App = Ensure("modern-iis-app"), Proxy = Ensure("modern-iis-proxy"), Build = Ensure("modern-iis-build"), AdminGid = FindGid(AdminGroup) };
     }
 
     private static Account Ensure(string name)

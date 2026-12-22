@@ -12,7 +12,7 @@ public sealed class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow(new ControlClient(Locations.ForClient().ControlEndpoint));
+            desktop.MainWindow = new MainWindow(new ControlClient(Locations.ForClient().ControlEndpoint), LocalServer.CanStart);
         base.OnFrameworkInitializationCompleted();
     }
 }

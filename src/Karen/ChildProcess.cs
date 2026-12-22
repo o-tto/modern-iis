@@ -51,6 +51,10 @@ internal sealed class ChildProcess
     public static ChildProcess StartApp(string name, string directory, AppCommand command, IReadOnlyDictionary<string, string> environment, Account? account) =>
         new(Launcher.Start(ThroughHank($"Hank ({name})", directory, command.Program, command.Arguments, environment, account, netBind: false)), viaHank: true);
 
+    /// <summary>One of our own programs that does a single job and stops.</summary>
+    public static ChildProcess StartTask(string program, string directory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, Account? account) =>
+        new(Launcher.Start(ThroughHank(program, directory, Sibling(program), arguments, environment, account, netBind: false)), viaHank: true);
+
     public static ChildProcess StartProxy(Account? account)
     {
         var environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = OwnRuntime, ["DOTNET_EnableDiagnostics"] = "0" };
@@ -84,15 +88,15 @@ internal sealed class ChildProcess
         return start;
     }
 
-    /// <summary>Keeps reading what the process prints, so that it can never block on a full pipe.</summary>
-    public void Capture(Action<bool, string> onLine, bool includeOutput = true)
+    /// <summary>Keeps reading what the process prints, so that it can never block on a full pipe. Completes after the last line.</summary>
+    public Task Capture(Action<bool, string> onLine, bool includeOutput = true)
     {
-        if (includeOutput) _ = ReadAsync(_process.StandardOutput, line =>
+        var output = !includeOutput ? Task.CompletedTask : ReadAsync(_process.StandardOutput, line =>
         {
             if (OperatingSystem.IsWindows() && line.StartsWith("HANK-PID ", StringComparison.Ordinal) && int.TryParse(line[9..], out var pid)) Pid = pid;
             else onLine(false, line);
         });
-        _ = ReadAsync(_process.StandardError, line => onLine(true, line));
+        return Task.WhenAll(output, ReadAsync(_process.StandardError, line => onLine(true, line)));
     }
 
     private static async Task ReadAsync(StreamReader reader, Action<string> onLine)

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Builds Modern IIS, starts the server and opens the manager. The server stops when the manager closes.
+# Builds Modern IIS and opens the manager. The manager starts the server in the background, where it stays
+# until you choose Stop. Run this again after an update; "./run.sh build" does the same without opening anything.
 set -euo pipefail
 cd "$(dirname "$0")"
 dotnet build src/Karen -c Release -v quiet --nologo
 dotnet build src/Rath -c Release -v quiet --nologo
-src/Karen/bin/Release/net10.0/ModernIIS.Karen &
-karen=$!
-trap 'kill "$karen" 2>/dev/null; wait "$karen" 2>/dev/null' EXIT
-src/Rath/bin/Release/net10.0/ModernIIS.Rath
+# The sites are only away while the files are replaced, not during the build.
+if [ -x app/server/ModernIIS.Karen ]; then app/server/ModernIIS.Karen --stop; fi
+dotnet publish src/Karen -c Release --no-build -v quiet --nologo -o app/server
+dotnet publish src/Rath -c Release --no-build -v quiet --nologo -o app/manager
+[ "${1:-}" = build ] || exec app/manager/ModernIIS.Rath

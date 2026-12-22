@@ -11,11 +11,16 @@ using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, signal 
 var json = new JsonSerializerOptions(ConfigStore.Json) { WriteIndented = false };
 using var services = new ServiceCollection().AddLogging().AddHttpForwarder().BuildServiceProvider();
 var router = new Router();
-var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>());
+var meter = new Meter();
+using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter);
 var certificates = new Certificates(router);
 await using var listeners = new Listeners(forwarder.HandleAsync, certificates);
 await using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
 using var input = new StreamReader(Console.OpenStandardInput());
+
+var writing = new SemaphoreSlim(1); // reports and measurements share the pipe
+using var ending = new CancellationTokenSource();
+var measuring = ReportTrafficAsync();
 
 RoutingTable? table = null;
 var next = input.ReadLineAsync();
@@ -32,10 +37,33 @@ while (true)
     table = JsonSerializer.Deserialize<RoutingTable>(line, json)!;
     next = input.ReadLineAsync();
     certificates.Replace(table.Certificates);
+    forwarder.Replace(table);
     router.Replace(table);
     await ReportAsync(ready: false); // from here on no new request goes to an old app process
     await listeners.ApplyAsync(table);
     await ReportAsync(ready: true);
 }
 
-Task ReportAsync(bool ready) => output.WriteLineAsync(JsonSerializer.Serialize(new RoutingReport(table!.Version, listeners.Failed, ready), json));
+await listeners.DisposeAsync(); // so that the last requests are counted too
+ending.Cancel();
+await measuring;
+
+Task ReportAsync(bool ready) => WriteAsync(new ProxyMessage(Routing: new(table!.Version, listeners.Failed, ready)));
+
+async Task ReportTrafficAsync()
+{
+    while (true)
+    {
+        try { await Task.Delay(1000, ending.Token); } catch (OperationCanceledException) { }
+        if (meter.Take() is { Count: > 0 } traffic) await WriteAsync(new ProxyMessage(Traffic: traffic));
+        if (ending.IsCancellationRequested) return;
+    }
+}
+
+async Task WriteAsync(ProxyMessage message)
+{
+    await writing.WaitAsync();
+    try { await output.WriteLineAsync(JsonSerializer.Serialize(message, json)); }
+    catch (IOException) { } // Karen is gone, and the end of the input will tell
+    finally { writing.Release(); }
+}

@@ -4,7 +4,7 @@ using ModernIIS.Becca;
 namespace ModernIIS.Karen;
 
 /// <summary>Keeps Runkle running and tells him where requests go. Apps are untouched when he restarts.</summary>
-internal sealed class ProxyManager(EventLog events, Accounts accounts)
+internal sealed class ProxyManager(EventLog events, Accounts accounts, Action<IReadOnlyDictionary<int, Traffic>> onTraffic)
 {
     private static readonly JsonSerializerOptions Json = new(ConfigStore.Json) { WriteIndented = false };
     private readonly Lock _lock = new();
@@ -45,7 +45,7 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts)
             try
             {
                 var process = _process = ChildProcess.StartProxy(accounts.Proxy);
-                process.Capture((_, line) => events.Warn("Runkle", line), includeOutput: false);
+                _ = process.Capture((_, line) => events.Warn("Runkle", line), includeOutput: false);
                 _ = ReadReportsAsync(process);
                 await SendAsync(process);
                 if (_stop.IsCancellationRequested)
@@ -98,7 +98,9 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts)
         {
             while (await process.Output.ReadLineAsync() is { } line)
             {
-                var report = JsonSerializer.Deserialize<RoutingReport>(line, Json)!;
+                var message = JsonSerializer.Deserialize<ProxyMessage>(line, Json)!;
+                if (message.Traffic is { } traffic) onTraffic(traffic);
+                if (message.Routing is not { } report) continue;
                 if (report.ListenersReady)
                 {
                     foreach (var (port, reason) in report.FailedPorts)

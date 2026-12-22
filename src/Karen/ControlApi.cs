@@ -54,7 +54,7 @@ internal static class ControlApi
         if (accounts.AdminGid is not null) File.SetUnixFileMode(Path.GetDirectoryName(endpoint)!, OwnerOnly | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
     }
 
-    public static void Map(WebApplication app, Supervisor supervisor)
+    public static void Map(WebApplication app, Supervisor supervisor, Action stop)
     {
         app.Use(async (context, next) =>
         {
@@ -69,6 +69,18 @@ internal static class ControlApi
         app.MapPost("/sites", (NewSite site) => supervisor.AddSiteAsync(site));
         app.MapPut("/sites/{id:int}", (int id, SiteConfig site) => supervisor.UpdateSiteAsync(id, site));
         app.MapDelete("/sites/{id:int}", (int id) => supervisor.RemoveSiteAsync(id));
+        app.MapPost("/sites/{id:int}/deploy", (int id) => supervisor.Deploy(id));
+        app.MapGet("/sites/{id:int}/deployments", (int id) => supervisor.Deployments(id));
+        app.MapPost("/sites/{id:int}/deployments/{version}/restore", (int id, string version) => supervisor.RestoreDeployment(id, version));
+        app.MapGet("/sites/{id:int}/deployments/{version}/log", (int id, string version) => supervisor.DeploymentLog(id, version));
+        app.MapPut("/github-token", (GitHubToken token) => supervisor.SetGitHubToken(token.Token));
+        app.MapPut("/trusted-proxies", (string[] addresses) => supervisor.UpdateTrustedProxiesAsync(addresses));
+        app.MapGet("/statistics/{site:int}/{period}", (int site, StatisticsPeriod period) => supervisor.Statistics(site, period));
+        app.MapPost("/shutdown", (HttpContext context) =>
+        {
+            context.Response.OnCompleted(() => { stop(); return Task.CompletedTask; });
+            return Results.Json(Environment.ProcessId);
+        });
         app.MapPost("/sites/{id:int}/{action}", (int id, string action) => supervisor.SiteActionAsync(id, action));
         app.MapPut("/pools/{name}", (string name, PoolConfig pool) => supervisor.UpdatePoolAsync(name, pool));
         app.MapPost("/pools/{name}/{action}", (string name, string action) => supervisor.PoolActionAsync(name, action));

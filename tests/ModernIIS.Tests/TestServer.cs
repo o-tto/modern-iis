@@ -11,7 +11,7 @@ public sealed class TestServer : IAsyncDisposable
     public static string SampleApp { get; } = typeof(TestServer).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "SampleApp").Value!;
 
     private readonly string _data = Directory.CreateTempSubdirectory("karen-").FullName;
-    private readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(40) };
+    private readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(40) };
     private readonly System.Text.StringBuilder _log = new();
     private Process? _process;
 

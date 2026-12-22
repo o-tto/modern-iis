@@ -98,7 +98,12 @@ public sealed class Listeners(RequestDelegate handler, Certificates certificates
         await app.DisposeAsync();
     }
 
-    public async ValueTask DisposeAsync() => await Task.WhenAll(_open.Values.Select(CloseAsync));
+    public async ValueTask DisposeAsync()
+    {
+        var closing = _open.Values.ToList();
+        _open.Clear();
+        await Task.WhenAll(closing.Select(CloseAsync));
+    }
 
     private sealed class NoSignals : IHostLifetime
     {

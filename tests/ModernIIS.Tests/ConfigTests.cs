@@ -99,6 +99,34 @@ public sealed class ConfigTests : IDisposable
         Assert.Contains("does not exist", Assert.Single(ConfigValidator.Validate(config with { Certificates = [] })));
     }
 
+    [Theory]
+    [InlineData("o-tto/shop", "", "", null)]
+    [InlineData("https://github.com/o-tto/shop.git", "claude/new-page", "src/Shop", null)]
+    [InlineData("https://user:secret@github.com/o-tto/shop", "", "", "Leave the password")]
+    [InlineData("http://example.com/shop", "", "", "is not a repository")]
+    [InlineData("--upload-pack=evil", "", "", "is not a repository")]
+    [InlineData("o-tto/shop", "--upload-pack=evil", "", "not a valid branch")]
+    [InlineData("o-tto/shop", "", "../other", "inside the repository")]
+    public void Repositories_are_checked(string repository, string branch, string project, string? error)
+    {
+        var config = WithSite();
+        var errors = ConfigValidator.Validate(config with { Sites = [config.Sites[0] with { Deployment = new() { Repository = DeploymentConfig.FullAddress(repository), Branch = branch, Project = project, Folder = "Shop" } }] });
+        if (error is null) Assert.Empty(errors); else Assert.Contains(error, Assert.Single(errors));
+    }
+
+    [Theory]
+    [InlineData("http://10.8.0.2:8080", null)]
+    [InlineData("https://home.example.com/", null)]
+    [InlineData("10.8.0.2:8080", "needs the address")]
+    [InlineData("http://10.8.0.2/app", "without a path")]
+    public void Forwarding_needs_a_plain_address(string target, string? error)
+    {
+        var config = WithSite();
+        var errors = ConfigValidator.Validate(config with { ApplicationPools = [], Sites = [config.Sites[0] with { Type = SiteType.Proxy, PhysicalPath = "", ApplicationPool = "", ForwardTo = target }] });
+        if (error is null) Assert.Empty(errors); else Assert.Contains(error, Assert.Single(errors));
+        Assert.Contains("not an IP address", Assert.Single(ConfigValidator.Validate(config with { TrustedProxies = ["10.8.0.1", "10.8.0.0/24", "fd00::/8", "vpn"] })));
+    }
+
     [Fact]
     public void One_port_is_either_http_or_https()
     {

@@ -18,31 +18,46 @@ public sealed class LetsEncrypt(CertificateFiles files)
         try
         {
             var acme = await SignInAsync(settings);
-            var order = await acme.NewOrder([.. hosts]);
+            var order = await AskAsync(() => acme.NewOrder([.. hosts]));
             var answers = new Dictionary<string, string>();
             var checks = new List<(IAuthorizationContext Authorization, IChallengeContext Challenge)>();
-            foreach (var authorization in await order.Authorizations())
+            foreach (var authorization in await AskAsync(order.Authorizations))
             {
-                if ((await authorization.Resource()).Status == AuthorizationStatus.Valid) continue; // checked recently
-                var challenge = await authorization.Http() ?? throw new CertificateException("Let's Encrypt did not offer the HTTP check.");
+                if ((await AskAsync(authorization.Resource)).Status == AuthorizationStatus.Valid) continue; // checked recently
+                var challenge = await AskAsync(() => authorization.Http()) ?? throw new CertificateException("Let's Encrypt did not offer the HTTP check.");
                 answers[challenge.Token] = challenge.KeyAuthz;
                 checks.Add((authorization, challenge));
             }
             await showAnswers(answers);
-            foreach (var (_, challenge) in checks) await challenge.Validate();
+            foreach (var (_, challenge) in checks) await AskAsync(challenge.Validate);
             foreach (var (authorization, _) in checks) await WaitForCheckAsync(authorization, token);
 
             await WaitForOrderAsync(order, OrderStatus.Ready, token);
             var key = KeyFactory.NewKey(KeyAlgorithm.ES256);
-            await order.Finalize(new CsrInfo { CommonName = hosts[0].Length <= 64 ? hosts[0] : null }, key);
+            await AskAsync(() => order.Finalize(new CsrInfo { CommonName = hosts[0].Length <= 64 ? hosts[0] : null }, key));
             await WaitForOrderAsync(order, OrderStatus.Valid, token);
-            var chain = await order.Download();
+            var chain = await AskAsync(() => order.Download());
             return new(string.Join('\n', new[] { chain.Certificate }.Concat(chain.Issuers).Select(c => c.ToPem().Trim())), key.ToPem());
         }
         catch (AcmeRequestException e) { throw new CertificateException("Let's Encrypt refused the request: " + (e.Error?.Detail ?? e.Message), e); }
         catch (Exception e) when (e is HttpRequestException or AcmeException || (e is TaskCanceledException && !token.IsCancellationRequested))
         {
             throw new CertificateException("Let's Encrypt cannot be reached: " + e.GetBaseException().Message, e);
+        }
+    }
+
+    /// <summary>
+    /// Every request carries a one-time number that Let's Encrypt may refuse at any moment; the same request is then
+    /// simply made again. Certes does that only once, and its download fails on such an answer with a null reference.
+    /// </summary>
+    private static async Task<T> AskAsync<T>(Func<Task<T>> request)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await request(); }
+            catch (AcmeRequestException e) when (attempt < 10 && e.Error?.Type?.EndsWith(":badNonce") == true) { }
+            catch (NullReferenceException) when (attempt < 10) { }
+            catch (NullReferenceException e) { throw new CertificateException("Let's Encrypt gave an answer that could not be understood.", e); }
         }
     }
 
@@ -53,11 +68,11 @@ public sealed class LetsEncrypt(CertificateFiles files)
         if (files.ReadText(id) is { } pem)
         {
             var known = new AcmeContext(directory, KeyFactory.FromPem(pem));
-            try { await known.Account(); return known; }
+            try { await AskAsync(known.Account); return known; }
             catch (AcmeRequestException) { } // the account is gone, so make a new one
         }
         var acme = new AcmeContext(directory);
-        await acme.NewAccount(settings.Email == "" ? [] : ["mailto:" + settings.Email], termsOfServiceAgreed: true);
+        await AskAsync(() => acme.NewAccount(settings.Email == "" ? [] : ["mailto:" + settings.Email], termsOfServiceAgreed: true));
         files.SaveText(id, acme.AccountKey.ToPem());
         return acme;
     }
@@ -66,7 +81,7 @@ public sealed class LetsEncrypt(CertificateFiles files)
     {
         for (var i = 0; i < 60; i++)
         {
-            var authorization = await context.Resource();
+            var authorization = await AskAsync(context.Resource);
             if (authorization.Status == AuthorizationStatus.Valid) return;
             if (authorization.Status is not AuthorizationStatus.Pending)
             {
@@ -82,7 +97,7 @@ public sealed class LetsEncrypt(CertificateFiles files)
     {
         for (var i = 0; i < 60; i++)
         {
-            var order = await context.Resource();
+            var order = await AskAsync(context.Resource);
             if (order.Status == wanted || order.Status == OrderStatus.Valid) return;
             if (order.Status == OrderStatus.Invalid) throw new CertificateException("Let's Encrypt refused the order. " + order.Error);
             await Task.Delay(1000, token);

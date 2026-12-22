@@ -7,10 +7,20 @@ namespace ModernIIS.Becca;
 public sealed record Locations(string Data, string ControlEndpoint)
 {
     public const string DataVariable = "MODERNIIS_DATA";
+    /// <summary>Says why the server could not start, for the manager.</summary>
+    public const string StartProblem = "start-problem.txt";
     private const string SystemSocket = "/run/modern-iis/karen.sock";
 
     public string ConfigFile => Path.Combine(Data, "modern-iis.json");
     public string Certificates => Path.Combine(Data, "certificates");
+    /// <summary>The files of the sites that are built from a repository, including what the apps write there.</summary>
+    public string Site(string folder) => Path.Combine(Data, "sites", folder);
+    /// <summary>Source code, earlier versions and logs of those sites. Can always be made again.</summary>
+    public string Deployments(string folder) => Path.Combine(Data, "deployments", folder);
+    public string BuildProfile => Path.Combine(Data, "build");
+    public string GitHubToken => Path.Combine(Data, "github.token");
+    public string Logs => Path.Combine(Data, "logs");
+    public string Statistics => Path.Combine(Data, "statistics.json");
     public string PoolProfile(string pool) => Path.Combine(Data, "pools", pool);
 
     public static Locations ForServer()

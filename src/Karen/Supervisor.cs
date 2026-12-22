@@ -15,11 +15,17 @@ internal sealed class Supervisor : IHostedService
     private readonly ConcurrentBag<Task> _closing = [];
     private readonly ProxyManager _proxy;
     private readonly CertificateManager _certificates;
+    private readonly TrafficHistory _traffic;
+    private readonly Deployer _deployer;
+    private readonly CancellationTokenSource _stopping = new();
+    private Task _saving = Task.CompletedTask;
 
     public Supervisor(Locations locations, ConfigStore store, Accounts accounts, EventLog events)
     {
         (_locations, _store, Accounts, Events) = (locations, store, accounts, events);
-        _proxy = new(events, accounts);
+        _traffic = new(locations.Statistics);
+        _deployer = new(this, locations);
+        _proxy = new(events, accounts, traffic => _traffic.Add(traffic, DateTimeOffset.Now));
         _certificates = new(new CertificateFiles(locations.Certificates), events, () => PublishAsync(untilPortsAreOpen: true),
             () => _proxy.FailedPorts.GetValueOrDefault(store.Current.LetsEncrypt.HttpPort));
     }
@@ -35,25 +41,39 @@ internal sealed class Supervisor : IHostedService
         _ = PublishAsync();
         _proxy.Start();
         _certificates.Start();
+        _saving = SaveTrafficAsync();
         return Task.CompletedTask;
+    }
+
+    private async Task SaveTrafficAsync()
+    {
+        while (!_stopping.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromMinutes(1), _stopping.Token); } catch (OperationCanceledException) { }
+            _traffic.Save();
+        }
     }
 
     public async Task StopAsync(CancellationToken token)
     {
         Events.Info("Karen", "Stopping.");
+        await _deployer.StopAsync();
         await _certificates.StopAsync();
         await _proxy.StopAsync(); // before the apps, so that no visitor reaches an app that is going away
-        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing));
+        _stopping.Cancel();
+        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing).Append(_saving));
+        Events.Info("Karen", "Stopped.");
     }
 
     /// <summary>Sends the current situation to the proxy. Completes when the proxy uses it.</summary>
     public Task PublishAsync(bool untilPortsAreOpen = false)
     {
         var config = _store.Current;
-        var sites = config.Sites.Where(s => s.AutoStart).Select(site => _pools.TryGetValue(site.ApplicationPool, out var pool)
+        var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority)
+            : _pools.TryGetValue(site.ApplicationPool, out var pool)
             ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps)
             : new SiteRoute(site.Id, site.Bindings, RunState.Stopped, 0)).ToList();
-        return _proxy.PublishAsync(new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort), untilPortsAreOpen);
+        return _proxy.PublishAsync(new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies), untilPortsAreOpen);
     }
 
     // ---- What the GUI sees ----
@@ -63,16 +83,18 @@ internal sealed class Supervisor : IHostedService
         var config = _store.Current;
         return new(
             Environment.MachineName, typeof(Supervisor).Assembly.GetName().Version!.ToString(3), Accounts.AppName, _proxy.State, _proxy.Pid,
-            [.. config.Sites.Select(s => new SiteState(s, s.AutoStart ? RunState.Started : RunState.Stopped, ProblemOf(s)))],
+            [.. config.Sites.Select(s => new SiteState(s, s.AutoStart ? RunState.Started : RunState.Stopped, ProblemOf(s), s.Deployment is { } d ? _deployer.Describe(d.Folder) : null))],
             [.. config.Sites.Select(s => _pools.GetValueOrDefault(s.ApplicationPool)?.Describe()).OfType<PoolState>()],
-            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, Events.Recent());
+            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent());
     }
 
     private string? ProblemOf(SiteConfig site)
     {
         if (!site.AutoStart) return null;
         if (site.Bindings.Select(b => _proxy.FailedPorts.GetValueOrDefault(b.Port)).FirstOrDefault(p => p is not null) is { } port) return port;
-        switch (_pools.GetValueOrDefault(site.ApplicationPool)?.State)
+        if (site.Deployment is { } deployment && !IsInstalled(site))
+            return _deployer.Describe(deployment.Folder) is { Step: null } idle ? "Nothing is installed yet. " + (idle.Problem ?? "Choose Update from Repository.") : null;
+        if (site.Type != SiteType.Proxy) switch (_pools.GetValueOrDefault(site.ApplicationPool)?.State)
         {
             case RunState.Failed: return "The application pool stopped after repeated failures.";
             case RunState.Stopped or null: return "The application pool is stopped.";
@@ -81,6 +103,8 @@ internal sealed class Supervisor : IHostedService
         return used.Select(_certificates.Describe).Where(c => c.Problem is not null).Select(c => $"Certificate '{c.Config.Name}': {c.Problem}").FirstOrDefault();
     }
 
+    private static bool IsInstalled(SiteConfig site) => site.Deployment is null || Directory.Exists(site.PhysicalPath);
+    public Statistics Statistics(int site, StatisticsPeriod period) => _traffic.Describe(site, period, DateTimeOffset.Now);
     public OutputLine[] Output(string pool) => FindPool(pool).Output.Recent();
     public string AuthorityPem => _certificates.AuthorityPem;
     public IReadOnlyList<HistoryItem> History() => [.. _store.History().Select(h => new HistoryItem(h.Id, h.Time, h.Description))];
@@ -105,17 +129,17 @@ internal sealed class Supervisor : IHostedService
             _pools.TryRemove(gone);
             _closing.Add(PublishAsync().ContinueWith(_ => gone.Value.CloseAsync()).Unwrap());
         }
-        foreach (var site in config.Sites)
+        foreach (var site in config.Sites.Where(s => s.Type != SiteType.Proxy))
         {
             if (!_pools.TryGetValue(site.ApplicationPool, out var pool)) { AddPool(site); continue; }
             var (oldSite, oldPool) = (pool.Site, pool.Config);
             var newPool = PoolOf(site);
             pool.Update(newPool, site);
             if (oldPool.AutoStart && !newPool.AutoStart) pool.Stop();
-            else if (!oldPool.AutoStart && newPool.AutoStart) pool.Start();
+            else if (!oldPool.AutoStart && newPool.AutoStart) StartPool(pool);
             else if (NeedsNewProcess(oldSite, oldPool, site, newPool)) pool.Recycle();
         }
-        await PublishAsync();
+        await PublishAsync(untilPortsAreOpen: true);
     }
 
     private static bool NeedsNewProcess(SiteConfig oldSite, PoolConfig oldPool, SiteConfig site, PoolConfig pool) =>
@@ -126,11 +150,15 @@ internal sealed class Supervisor : IHostedService
 
     private void AddPool(SiteConfig site)
     {
+        if (site.Type == SiteType.Proxy) return;
         var config = PoolOf(site);
         var pool = new Pool(this, config, site);
         _pools[config.Name] = pool;
-        if (config.AutoStart) pool.Start();
+        if (config.AutoStart) StartPool(pool);
     }
+
+    /// <summary>A site that was never built has nothing to start; it starts by itself after its first deployment.</summary>
+    private static void StartPool(Pool pool) { if (IsInstalled(pool.Site)) pool.Start(); }
 
     private async Task<T> ChangeAsync<T>(Func<ServerConfig, Task<T>> change)
     {
@@ -144,35 +172,72 @@ internal sealed class Supervisor : IHostedService
     private static ServerConfig With(ServerConfig config, SiteConfig site) => config with { Sites = [.. config.Sites.Select(s => s.Id == site.Id ? site : s)] };
     private static ServerConfig With(ServerConfig config, PoolConfig pool) => config with { ApplicationPools = [.. config.ApplicationPools.Select(p => p.Name == pool.Name ? pool : p)] };
 
-    public Task<SaveResult> AddSiteAsync(NewSite request) => ChangeAsync(async config =>
+    public async Task<SaveResult> AddSiteAsync(NewSite request)
     {
+        var site = await ChangeAsync(config => AddSiteAsync(config, request));
+        if (site.Deployment is not null) { _deployer.Update(site); return new(site.Id, null); }
+        return new(site.Id, await WarningForAsync(site));
+    }
+
+    private async Task<SiteConfig> AddSiteAsync(ServerConfig config, NewSite request)
+    {
+        var id = config.Sites.Select(s => s.Id).DefaultIfEmpty().Max() + 1;
+        SiteConfig site;
+        if (request.Type == SiteType.Proxy)
+        {
+            site = new() { Id = id, Name = request.Name, PhysicalPath = "", ApplicationPool = "", Type = SiteType.Proxy, ForwardTo = request.ForwardTo.Trim(), ForwardAuthority = request.ForwardAuthority, Bindings = [request.Binding], AutoStart = request.StartImmediately };
+            _traffic.Forget(id);
+            await ApplyAsync(config with { Sites = [.. config.Sites, site] }, $"Added site '{site.Name}'");
+            return site;
+        }
         // A renamed site keeps its old pool, so the obvious pool name can be taken.
         var poolName = request.Name;
         for (var i = 2; config.ApplicationPools.Any(p => p.Name.Equals(poolName, StringComparison.OrdinalIgnoreCase)); i++) poolName = $"{request.Name} {i}";
-        var site = new SiteConfig
+        site = new SiteConfig
         {
-            Id = config.Sites.Select(s => s.Id).DefaultIfEmpty().Max() + 1,
+            Id = id,
             Name = request.Name, PhysicalPath = request.PhysicalPath, ApplicationPool = poolName, Type = request.Type ?? AppLocator.Guess(request.PhysicalPath),
             Bindings = [request.Binding], AutoStart = request.StartImmediately,
         };
+        if (request.Deployment is { } deployment)
+        {
+            // Never a folder that exists: it can hold the data of a site that was removed.
+            var folder = request.Name;
+            for (var i = 2; Directory.Exists(_locations.Site(folder)) || Directory.Exists(_locations.Deployments(folder)) || config.Sites.Any(s => folder.Equals(s.Deployment?.Folder, StringComparison.OrdinalIgnoreCase)); i++) folder = $"{request.Name} {i}";
+            site = site with { Type = SiteType.App, PhysicalPath = Path.Combine(_locations.Site(folder), "www"), Deployment = Clean(deployment) with { Folder = folder } };
+        }
         var pool = new PoolConfig { Name = poolName, AutoStart = request.StartImmediately };
+        _traffic.Forget(id);
         await ApplyAsync(config with { Sites = [.. config.Sites, site], ApplicationPools = [.. config.ApplicationPools, pool] }, $"Added site '{site.Name}'");
-        return new SaveResult(site.Id, WarningFor(site));
-    });
+        return site;
+    }
 
-    public Task<SaveResult> UpdateSiteAsync(int id, SiteConfig site) => ChangeAsync(async config =>
+    private static DeploymentConfig Clean(DeploymentConfig d) => d with { Repository = DeploymentConfig.FullAddress(d.Repository), Branch = d.Branch.Trim(), Project = d.Project.Trim().Replace('\\', '/').Trim('/') };
+
+    public async Task<SaveResult> UpdateSiteAsync(int id, SiteConfig site)
+    {
+        site = await ChangeAsync(config => UpdateSiteAsync(config, id, site));
+        return new(id, IsInstalled(site) ? await WarningForAsync(site) : null);
+    }
+
+    private async Task<SiteConfig> UpdateSiteAsync(ServerConfig config, int id, SiteConfig site)
     {
         var old = FindSite(id);
         // The pool belongs to the site, and starting and stopping have their own actions.
         site = site with { Id = id, ApplicationPool = old.ApplicationPool, AutoStart = old.AutoStart };
+        if ((site.Type == SiteType.Proxy) != (old.Type == SiteType.Proxy) || (site.Deployment is null) != (old.Deployment is null)) throw new ConfigException("Where the content of a site comes from cannot be changed. Add a new site instead.");
+        // What a repository holds is found out by building it.
+        if (old.Deployment is not null) site = site with { PhysicalPath = old.PhysicalPath, Type = old.Type, Deployment = Clean(site.Deployment!) with { Folder = old.Deployment.Folder } };
+        if (site.Type == SiteType.Proxy) site = site with { ForwardTo = site.ForwardTo.Trim() };
         var what = site.Bindings.SequenceEqual(old.Bindings) ? "" : "the bindings of ";
         await ApplyAsync(With(config, site), $"Changed {what}site '{site.Name}'");
-        return new SaveResult(id, WarningFor(site));
-    });
+        return site;
+    }
 
     public Task RemoveSiteAsync(int id) => ChangeAsync(config =>
     {
         var site = FindSite(id);
+        if (site.Deployment is { } deployment) _deployer.Cancel(deployment.Folder);
         return ApplyAsync(config with
         {
             Sites = [.. config.Sites.Where(s => s.Id != id)],
@@ -183,13 +248,19 @@ internal sealed class Supervisor : IHostedService
     public Task SiteActionAsync(int id, string action) => ChangeAsync(async config =>
     {
         var site = FindSite(id);
-        var pool = FindPool(site.ApplicationPool);
         if (action is not ("start" or "stop" or "restart")) throw new ConfigException($"Unknown action '{action}'.");
         var next = With(config, site with { AutoStart = action != "stop" });
+        if (site.Type == SiteType.Proxy)
+        {
+            await ApplyAsync(next, null);
+            Events.Info("Karen", $"Site '{site.Name}': {action}.");
+            return;
+        }
+        var pool = FindPool(site.ApplicationPool);
         var idle = pool.State is RunState.Stopped or RunState.Failed;
         if (action != "stop" && idle) next = With(next, pool.Config with { AutoStart = true });
         await ApplyAsync(next, null);
-        if (action != "stop" && idle) pool.Start();
+        if (action != "stop" && idle) StartPool(pool);
         else if (action == "restart") pool.Recycle();
         Events.Info("Karen", $"Site '{site.Name}': {action}.");
     });
@@ -199,7 +270,7 @@ internal sealed class Supervisor : IHostedService
         var pool = FindPool(name);
         switch (action)
         {
-            case "start": await ApplyAsync(With(config, pool.Config with { AutoStart = true }), null); pool.Start(); break;
+            case "start": await ApplyAsync(With(config, pool.Config with { AutoStart = true }), null); StartPool(pool); break;
             case "stop": await ApplyAsync(With(config, pool.Config with { AutoStart = false }), null); pool.Stop(); break;
             case "recycle": pool.Recycle(); break;
             default: throw new ConfigException($"Unknown action '{action}'.");
@@ -211,6 +282,40 @@ internal sealed class Supervisor : IHostedService
         var old = FindPool(name).Config;
         return ApplyAsync(With(config, pool with { Name = old.Name, AutoStart = old.AutoStart }), $"Changed application pool '{old.Name}'");
     });
+
+    public Task UpdateTrustedProxiesAsync(IReadOnlyList<string> addresses) => ChangeAsync(config =>
+        ApplyAsync(config with { TrustedProxies = [.. addresses.Select(a => a.Trim()).Where(a => a != "").Distinct()] }, "Changed the trusted proxies"));
+
+    // ---- Deployment ----
+
+    public void Deploy(int id) => _deployer.Update(Deployable(id));
+    public void RestoreDeployment(int id, string version) => _deployer.Restore(Deployable(id), version);
+    public DeploymentItem[] Deployments(int id) => _deployer.List(Deployable(id).Deployment!.Folder);
+    public string[] DeploymentLog(int id, string version) => _deployer.Log(Deployable(id).Deployment!.Folder, version);
+    public void SetGitHubToken(string token) => _deployer.SetToken(token);
+    private SiteConfig Deployable(int id) => FindSite(id) is { Deployment: not null } site ? site : throw new ConfigException("This site is not built from a repository.");
+
+    /// <summary>Changes the files of a site while its app is stopped. Returns why the new version does not start.</summary>
+    /// <param name="kind">app, static or spa, as Ashby found it.</param>
+    public async Task<string?> SwapAsync(int id, string kind, Func<Task> change)
+    {
+        // Only taking a place in the queue of the pool happens under the lock, not the change itself.
+        var swapping = await ChangeAsync(config =>
+        {
+            if (config.Sites.FirstOrDefault(s => s.Id == id) is not { } site) throw new DeploymentException("The site was removed.");
+            var type = kind == "app" ? SiteType.App : SiteType.Static;
+            var pool = FindPool(site.ApplicationPool);
+            // Front-end routes are switched on when the type is discovered. After that it is the choice of the user.
+            if (type != site.Type)
+            {
+                site = site with { Type = type, SinglePageApp = kind == "spa" };
+                _store.Save(With(config, site));
+                pool.Update(pool.Config, site);
+            }
+            return Task.FromResult(pool.SwapAsync(change));
+        });
+        return await swapping;
+    }
 
     // ---- Certificates ----
 
@@ -265,8 +370,17 @@ internal sealed class Supervisor : IHostedService
     private Pool FindPool(string name) => _pools.GetValueOrDefault(name) ?? throw new ConfigException($"Application pool '{name}' does not exist.");
     private CertificateConfig FindCertificate(string name) => _store.Current.Certificates.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? throw new ConfigException($"Certificate '{name}' does not exist.");
 
-    private static string? WarningFor(SiteConfig site)
+    private static async Task<string?> WarningForAsync(SiteConfig site)
     {
+        if (site.Type == SiteType.Proxy)
+        {
+            var target = new Uri(site.ForwardTo);
+            using var client = new System.Net.Sockets.TcpClient();
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await client.ConnectAsync(target.Host, target.Port, limit.Token); return null; }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or OperationCanceledException)
+            { return $"{target.Host} does not answer on port {target.Port}: {(e is OperationCanceledException ? "no reaction within 3 seconds" : e.Message)}. Visitors get an error until it does."; }
+        }
         try { return AppLocator.Find(site).Warning; }
         catch (AppNotFoundException e) { return e.Message; }
     }

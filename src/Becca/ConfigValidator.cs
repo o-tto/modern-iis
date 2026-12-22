@@ -36,6 +36,9 @@ public static partial class ConfigValidator
         }
 
         var certificates = CheckCertificates(config, errors);
+        foreach (var proxy in config.TrustedProxies)
+            if (!IPAddress.TryParse(proxy, out _) && !IPNetwork.TryParse(proxy, out _)) errors.Add($"'{proxy}' is not an IP address or a range such as 10.8.0.0/24.");
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var protocols = new Dictionary<int, string>();
         var ids = new HashSet<int>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -46,8 +49,12 @@ public static partial class ConfigValidator
             CheckName("Site", site.Name, errors);
             if (site.Id < 1 || !ids.Add(site.Id)) errors.Add($"Site '{site.Name}' needs a unique ID of 1 or higher.");
             if (!names.Add(site.Name)) errors.Add($"There are two sites named '{site.Name}'.");
-            if (!Path.IsPathFullyQualified(site.PhysicalPath)) errors.Add($"The physical path of site '{site.Name}' must be a full path.");
-            if (!pools.Contains(site.ApplicationPool)) errors.Add($"Site '{site.Name}' uses application pool '{site.ApplicationPool}', which does not exist.");
+            if (site.Type == SiteType.Proxy) CheckForwarding(site, errors);
+            else if (!Path.IsPathFullyQualified(site.PhysicalPath)) errors.Add($"The physical path of site '{site.Name}' must be a full path.");
+            else if (site.ForwardTo != "" || site.ForwardAuthority != "") errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to another server.");
+            if (site.Deployment is { } deployment) CheckDeployment(site, deployment, folders, errors);
+            if (site.Type == SiteType.Proxy) { }
+            else if (!pools.Contains(site.ApplicationPool)) errors.Add($"Site '{site.Name}' uses application pool '{site.ApplicationPool}', which does not exist.");
             else if (!usedPools.Add(site.ApplicationPool)) errors.Add($"Application pool '{site.ApplicationPool}' is used by more than one site.");
             if (site.Bindings.Count == 0) errors.Add($"Site '{site.Name}' needs at least one binding.");
             foreach (var binding in site.Bindings)
@@ -60,6 +67,37 @@ public static partial class ConfigValidator
             }
         }
         return errors;
+    }
+
+    private static void CheckForwarding(SiteConfig site, List<string> errors)
+    {
+        if (!Uri.TryCreate(site.ForwardTo, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https") || target.Host == "" || target.UserInfo != "" || target.PathAndQuery != "/" || target.Fragment != "")
+            errors.Add($"Site '{site.Name}' needs the address of the other server, such as http://10.8.0.2:8080, without a path.");
+        if (site.PhysicalPath != "" || site.ApplicationPool != "" || site.Deployment is not null) errors.Add($"Site '{site.Name}' forwards to another server, so it has no folder and no application pool.");
+        if (site.ForwardAuthority == "") return;
+        try
+        {
+            var found = new System.Security.Cryptography.X509Certificates.X509Certificate2Collection();
+            found.ImportFromPem(site.ForwardAuthority);
+            if (found.Count == 0) errors.Add($"Site '{site.Name}': the trusted authority is not a certificate file.");
+        }
+        catch (System.Security.Cryptography.CryptographicException) { errors.Add($"Site '{site.Name}': the trusted authority is not a certificate file."); }
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./+-]*$")]
+    private static partial Regex BranchPattern();
+
+    private static void CheckDeployment(SiteConfig site, DeploymentConfig deployment, HashSet<string> folders, List<string> errors)
+    {
+        var repository = deployment.Repository;
+        // An address with a password in it would end up in the configuration, the history and the logs.
+        if (Uri.TryCreate(repository, UriKind.Absolute, out var address) && address.UserInfo != "") errors.Add("Leave the password or token out of the repository address. Set it with GitHub Access.");
+        else if (repository.Any(char.IsControl) || !(Path.IsPathFullyQualified(repository) || address is { Scheme: "https", Host.Length: > 0 }))
+            errors.Add($"'{repository}' is not a repository. Use owner/name for GitHub, or an https address.");
+        if (deployment.Branch != "" && (!BranchPattern().IsMatch(deployment.Branch) || deployment.Branch.Contains(".."))) errors.Add($"'{deployment.Branch}' is not a valid branch name.");
+        if (Path.IsPathRooted(deployment.Project) || deployment.Project.Split('/', '\\').Contains("..") || deployment.Project.StartsWith('-') || deployment.Project.Any(char.IsControl)) errors.Add("The project must be a path inside the repository.");
+        CheckName("Deployment folder", deployment.Folder, errors);
+        if (!folders.Add(deployment.Folder)) errors.Add($"Two sites use the deployment folder '{deployment.Folder}'.");
     }
 
     private static void CheckBinding(SiteConfig site, BindingConfig binding, Dictionary<string, CertificateConfig> certificates, List<string> errors)

@@ -223,8 +223,127 @@ internal sealed class PathField : Grid
     }
 }
 
+/// <summary>Where a site that is built from source code comes from.</summary>
+internal sealed class RepositoryFields : StackPanel
+{
+    private readonly TextBox _repository, _branch, _project;
+    private readonly DeploymentConfig _start;
+
+    public RepositoryFields(DeploymentConfig start)
+    {
+        _start = start;
+        _repository = new() { Text = start.Repository, PlaceholderText = "owner/name" };
+        _branch = new() { Text = start.Branch, PlaceholderText = "default branch", Width = 170 };
+        _project = new() { Text = start.Project, PlaceholderText = "found automatically", Width = 230 };
+        Spacing = 6;
+        Children.Add(Ui.Labeled("Repository on GitHub, or the address of another one:", _repository));
+        Children.Add(Ui.Row(Ui.Labeled("Branch:", _branch), Ui.Labeled("Project file or folder:", _project)));
+    }
+
+    public DeploymentConfig Value => _start with { Repository = _repository.Text?.Trim() ?? "", Branch = _branch.Text?.Trim() ?? "", Project = _project.Text?.Trim() ?? "" };
+}
+
+/// <summary>The other server of a site that only forwards.</summary>
+internal sealed class ForwardFields : StackPanel
+{
+    private readonly TextBox _target;
+    private readonly TextBlock _authorityText = Ui.Text("");
+    private string _authority;
+
+    public ForwardFields(string target, string authority)
+    {
+        _target = new() { Text = target, PlaceholderText = "http://10.8.0.2:8080" };
+        _authority = authority;
+        Spacing = 6;
+        var choose = Ui.DialogButton("Choose file...", () => _ = ChooseAsync());
+        var clear = Ui.DialogButton("Clear", () => { _authority = ""; Update(); });
+        Children.Add(Ui.Labeled("Address of the other server:", _target));
+        Children.Add(Ui.Text("Only for https with a local certificate: the file from Export Local Authority on that server.", color: "#555555"));
+        Children.Add(Ui.Row(choose, clear, _authorityText));
+        Update();
+    }
+
+    public string Target => _target.Text?.Trim() ?? "";
+    public string Authority => _authority;
+    private void Update() => _authorityText.Text = _authority == "" ? "No extra authority" : "Extra authority is set";
+
+    private async Task ChooseAsync()
+    {
+        var window = (Window)TopLevel.GetTopLevel(this)!;
+        var files = await window.StorageProvider.OpenFilePickerAsync(new() { Title = "Select the exported authority" });
+        if (files.Count == 0) return;
+        try
+        {
+            using var reader = new StreamReader(await files[0].OpenReadAsync());
+            var text = await reader.ReadToEndAsync();
+            if (!text.Contains("-----BEGIN CERTIFICATE-----")) { await MessageDialog.ShowAsync(window, window.Title!, "This is not a file from Export Local Authority."); return; }
+            _authority = text;
+            Update();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await MessageDialog.ShowAsync(window, window.Title!, e.Message); }
+    }
+}
+
+internal sealed class DeploymentSettingsDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly SiteConfig _site;
+    private readonly RepositoryFields _fields;
+
+    public DeploymentSettingsDialog(ControlClient control, SiteConfig site) : base("Deployment Settings", 460)
+    {
+        (_control, _site) = (control, site);
+        SetBody(Ui.Column(10, _fields = new(site.Deployment!), Ui.Text("Used from the next update on.", color: "#555555")));
+    }
+
+    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { Deployment = _fields.Value });
+}
+
+internal sealed class GitHubAccessDialog : Dialog
+{
+    private const string Page = "https://github.com/settings/personal-access-tokens/new";
+    private readonly ControlClient _control;
+    private readonly TextBox _token;
+
+    public GitHubAccessDialog(ControlClient control, bool hasToken) : base("GitHub Access", 480)
+    {
+        _control = control;
+        _token = new() { PasswordChar = '*', PlaceholderText = "github_pat_..." };
+        var link = new Button { Classes = { "link" }, Content = Ui.Text("Create a token on GitHub", color: "#003399") };
+        link.Click += (_, _) => _ = Launcher.LaunchUriAsync(new Uri(Page));
+        SetBody(Ui.Column(10,
+            Ui.Text("Public repositories work without a token. For private ones, create a fine-grained token that can only read: choose your repositories, and under Repository permissions set Contents to Read-only."),
+            link, Ui.Labeled(hasToken ? "New token (one is set; leave empty and click OK to remove it):" : "Token:", _token),
+            Ui.Text("The token is stored in a private file of the server, and is not shown to the builds.", color: "#555555")));
+        Opened += (_, _) => _token.Focus();
+    }
+
+    protected override Task SaveAsync() => _control.SetGitHubTokenAsync(_token.Text ?? "");
+}
+
+internal sealed class TrustedProxiesDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly TextBox _addresses;
+
+    public TrustedProxiesDialog(ControlClient control, IReadOnlyList<string> addresses) : base("Trusted Proxies", 480)
+    {
+        _control = control;
+        _addresses = new() { Text = string.Join('\n', addresses), AcceptsReturn = true, Height = 90 };
+        SetBody(Ui.Column(8,
+            Ui.Text("When another server forwards its visitors to this one, enter the address that server uses here. Apps then see the real visitor and whether they use https. Everyone else is not believed about that."),
+            Ui.Labeled("IP addresses or ranges, one per line:", _addresses), Ui.Text("Example: 10.8.0.1 or 10.8.0.0/24", color: "#555555")));
+        Opened += (_, _) => _addresses.Focus();
+    }
+
+    protected override Task SaveAsync() => _control.UpdateTrustedProxiesAsync((_addresses.Text ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+}
+
 internal sealed class AddWebsiteDialog : Dialog
 {
+    private readonly ComboBox _source = new() { ItemsSource = new[] { "Folder on this machine", "GitHub repository", "Another web server (reverse proxy)" }, SelectedIndex = 0, Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly RepositoryFields _repository = new(new() { Repository = "" });
+    private readonly ForwardFields _forward = new("", "");
     private readonly ControlClient _control;
     private readonly TextBox _name = new() { Width = 220 };
     private readonly TextBox _pool = new() { Width = 220, IsEnabled = false };
@@ -240,9 +359,14 @@ internal sealed class AddWebsiteDialog : Dialog
         _control = control;
         _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
+        var folder = Ui.Column(6, Ui.Labeled("Physical path:", _path), Ui.Labeled("Type:", _type));
+        var pool = Ui.Labeled("Application pool:", _pool);
+        void Update() => (folder.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
+        _source.SelectionChanged += (_, _) => Update();
+        Update();
         SetBody(Ui.Column(12,
-            Ui.Row(Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", _pool)),
-            Group("Content Directory", Ui.Column(6, Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type))),
+            Ui.Row(Ui.Labeled("Site name:", _name), pool),
+            Group("Content", Ui.Column(6, _source, folder, _repository, _forward)),
             Group("Binding", _binding), _start));
         Opened += (_, _) => _name.Focus();
     }
@@ -253,8 +377,20 @@ internal sealed class AddWebsiteDialog : Dialog
         Child = Ui.Column(6, Ui.Text(title, color: "#003399"), content),
     };
 
-    protected override async Task SaveAsync() =>
-        Result = await _control.AddSiteAsync(new(_name.Text?.Trim() ?? "", _path.Value, await _binding.ReadAsync(), _start.IsChecked == true, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, _ => null }));
+    protected override async Task SaveAsync()
+    {
+        var (name, start) = (_name.Text?.Trim() ?? "", _start.IsChecked == true);
+        // Before the binding, which can make a certificate.
+        if (_source.SelectedIndex == 1 && _repository.Value.Repository == "") throw new ConfigException("Enter the repository, for example owner/name.");
+        if (_source.SelectedIndex == 2 && _forward.Target == "") throw new ConfigException("Enter the address of the other server, such as http://10.8.0.2:8080.");
+        var binding = await _binding.ReadAsync();
+        Result = await _control.AddSiteAsync(_source.SelectedIndex switch
+        {
+            1 => new(name, "", binding, start, Deployment: _repository.Value),
+            2 => new(name, "", binding, start, SiteType.Proxy, ForwardTo: _forward.Target, ForwardAuthority: _forward.Authority),
+            _ => new(name, _path.Value, binding, start, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, _ => null }),
+        });
+    }
 }
 
 internal sealed class BasicSettingsDialog : Dialog
@@ -265,6 +401,7 @@ internal sealed class BasicSettingsDialog : Dialog
     private readonly PathField _path;
     private readonly ComboBox _type;
     private readonly CheckBox _singlePage, _redirect;
+    private readonly ForwardFields? _forward;
 
     public SaveResult? Result { get; private set; }
 
@@ -277,10 +414,19 @@ internal sealed class BasicSettingsDialog : Dialog
         _singlePage = new() { Content = "Single-page app: show index.html for unknown addresses", IsChecked = site.SinglePageApp, IsVisible = site.Type == SiteType.Static };
         _redirect = new() { Content = "Redirect http visitors to https", IsChecked = site.RedirectToHttps, IsEnabled = site.RedirectToHttps || site.Bindings.Any(b => b.Protocol == "https") };
         _type.SelectionChanged += (_, _) => _singlePage.IsVisible = _type.SelectedIndex == 1;
+        if (site.Type == SiteType.Proxy)
+        {
+            _forward = new(site.ForwardTo, site.ForwardAuthority);
+            SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), _forward, _redirect));
+            return;
+        }
+        _path.IsEnabled = _type.IsEnabled = site.Deployment is null; // a build decides these
         SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }), Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type), _singlePage, _redirect));
     }
 
-    protected override async Task SaveAsync() => Result = await _control.UpdateSiteAsync(_site with
+    protected override async Task SaveAsync() => Result = await _control.UpdateSiteAsync(_forward is not null
+        ? _site with { Name = _name.Text?.Trim() ?? "", ForwardTo = _forward.Target, ForwardAuthority = _forward.Authority, RedirectToHttps = _redirect.IsChecked == true }
+        : _site with
     {
         Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value, Type = (SiteType)_type.SelectedIndex, SinglePageApp = _type.SelectedIndex == 1 && _singlePage.IsChecked == true, RedirectToHttps = _redirect.IsChecked == true,
     });

@@ -12,6 +12,8 @@ namespace ModernIIS.Karen;
 internal sealed class Pool
 {
     private enum Command { Start, Stop, Recycle }
+    /// <param name="Result">The problem of the new version, or null when it runs or does not have to run.</param>
+    private sealed record Swap(Func<Task> Change, TaskCompletionSource<string?> Result);
     private enum Outcome { Ready, Failed, Stop }
 
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(16);
@@ -20,6 +22,7 @@ internal sealed class Pool
     private readonly Queue<DateTimeOffset> _failures = new();
     private readonly List<Task> _retiring = [];
     private Task<Command>? _next;
+    private volatile Swap? _swap;
     private ChildProcess? _current;
 
     public Pool(Supervisor supervisor, PoolConfig config, SiteConfig site)
@@ -46,6 +49,19 @@ internal sealed class Pool
     public void Start() => _commands.Writer.TryWrite(Command.Start);
     public void Stop() => _commands.Writer.TryWrite(Command.Stop);
     public void Recycle() => _commands.Writer.TryWrite(Command.Recycle);
+
+    /// <summary>
+    /// Changes the files of the app while it does not run. Visitors wait during that time.
+    /// Returns why the new version does not start, or null when all is well.
+    /// </summary>
+    public Task<string?> SwapAsync(Func<Task> change)
+    {
+        var swap = new Swap(change, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        _swap = swap;
+        if (!_commands.Writer.TryWrite(Command.Recycle)) swap.Result.TrySetResult("The site was removed.");
+        return swap.Result.Task;
+    }
+
     public Task CloseAsync() { _commands.Writer.TryComplete(); return Completed; }
 
     public PoolState Describe()
@@ -63,8 +79,11 @@ internal sealed class Pool
             var command = await NextAsync();
             _next = null;
             if (command == Command.Stop) { Set(RunState.Stopped, null); if (_commands.Reader.Completion.IsCompleted) break; }
-            else if (command == Command.Start || State == RunState.Failed) await KeepRunningAsync();
+            else if (command == Command.Start || State == RunState.Failed || (_swap is not null && Config.AutoStart)) await KeepRunningAsync();
+            // Not running, and nothing to start: only the files change.
+            if (await ChangeFilesAsync() is { } swap) swap.Result.TrySetResult(null);
         }
+        if (Interlocked.Exchange(ref _swap, null) is { } late) late.Result.TrySetResult("The site was removed.");
         await Task.WhenAll(_retiring);
     }
 
@@ -136,7 +155,7 @@ internal sealed class Pool
             if (command == Command.Stop) return Outcome.Stop;
             if (command != Command.Recycle) continue;
 
-            _supervisor.Events.Info(Source, "Recycling: starting a new process next to the old one.");
+            if (_swap is null) _supervisor.Events.Info(Source, "Recycling: starting a new process next to the old one.");
             var outcome = await LaunchAsync();
             if (outcome == Outcome.Stop) return Outcome.Stop;
             if (outcome == Outcome.Failed)
@@ -145,7 +164,7 @@ internal sealed class Pool
                 _supervisor.Events.Error(Source, "Recycling failed, so the old process keeps running. " + Problem);
                 continue;
             }
-            Problem = null;
+            if (State == RunState.Started) Problem = null; else Set(RunState.Started, null);
             _supervisor.Events.Info(Source, $"Recycled: process {_current!.Pid} replaces {process.Pid}.");
             _retiring.RemoveAll(t => t.IsCompleted);
             _retiring.Add(RetireAsync(process, _supervisor.PublishAsync()));
@@ -158,8 +177,31 @@ internal sealed class Pool
         await old.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
     }
 
+    /// <summary>Carries out a waiting change of files. The caller reports how the app starts afterwards.</summary>
+    private async Task<Swap?> ChangeFilesAsync()
+    {
+        if (Interlocked.Exchange(ref _swap, null) is not { } swap) return null;
+        if (_current is { } old)
+        {
+            State = RunState.Starting; // the proxy holds new requests until the new version answers
+            await _supervisor.PublishAsync();
+            await old.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
+        }
+        await Task.WhenAll(_retiring); // an even older process may still use the files
+        try { await swap.Change(); return swap; }
+        catch (Exception e) { swap.Result.TrySetException(e); return null; }
+    }
+
     /// <summary>Starts a process and makes it the current one as soon as it answers.</summary>
     private async Task<Outcome> LaunchAsync()
+    {
+        var swap = await ChangeFilesAsync();
+        var outcome = await LaunchProcessAsync();
+        swap?.Result.TrySetResult(outcome == Outcome.Failed ? Problem ?? "The app does not start." : null);
+        return outcome;
+    }
+
+    private async Task<Outcome> LaunchProcessAsync()
     {
         ChildProcess process;
         int port;
@@ -175,7 +217,7 @@ internal sealed class Pool
             _supervisor.Events.Error(Source, Problem);
             return Outcome.Failed;
         }
-        process.Capture(Output.Add);
+        _ = process.Capture(Output.Add);
 
         var deadline = DateTimeOffset.Now.AddSeconds(Config.StartupTimeLimitSeconds);
         while (true)

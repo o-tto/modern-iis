@@ -14,5 +14,6 @@
     <ProjectReference Include="../Hank/Hank.csproj" />
     <ProjectReference Include="../Runkle/Runkle.csproj" />
     <ProjectReference Include="../Atticus/Atticus.csproj" />
+    <ProjectReference Include="../Ashby/Ashby.csproj" />
   </ItemGroup>
 </Project>

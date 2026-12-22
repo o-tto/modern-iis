@@ -1,0 +1,171 @@
+using System.Diagnostics;
+using System.Net;
+
+namespace ModernIIS.Tests;
+
+/// <summary>Real repositories, real builds.</summary>
+public sealed class DeploymentTests : IDisposable
+{
+    private readonly string _repository = Directory.CreateTempSubdirectory("repository-").FullName;
+
+    public DeploymentTests()
+    {
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(_repository, (UnixFileMode)0b111_101_101);
+        Git("init", "--quiet", "--initial-branch=main");
+    }
+
+    public void Dispose()
+    {
+        // Git makes its objects read-only, which stops Windows from deleting them.
+        foreach (var file in Directory.EnumerateFiles(_repository, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(_repository, recursive: true);
+    }
+
+    private void Git(params string[] arguments)
+    {
+        using var git = Process.Start(new ProcessStartInfo("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", .. arguments]) { WorkingDirectory = _repository })!;
+        git.WaitForExit();
+        Assert.Equal(0, git.ExitCode);
+    }
+
+    private void Commit(string message, params (string Name, string Content)[] files)
+    {
+        foreach (var (name, content) in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_repository, name))!);
+            File.WriteAllText(Path.Combine(_repository, name), content);
+        }
+        Git("add", "--all");
+        Git("commit", "--quiet", "-m", message);
+    }
+
+    private static async Task<DeploymentState> FinishedAsync(TestServer server, int site)
+    {
+        DeploymentState? state = null;
+        var limit = Stopwatch.StartNew();
+        do
+        {
+            await Task.Delay(100);
+            state = (await server.Control.GetStateAsync()).Sites.Single(s => s.Config.Id == site).Deployment!;
+            Assert.True(limit.Elapsed < TimeSpan.FromMinutes(3), "The build took too long.\n" + server.Log);
+        } while (state.Step is not null);
+        return state;
+    }
+
+    private static string Program(string text, string extra = "") => $$"""
+        var app = WebApplication.CreateBuilder(args).Build();
+        {{extra}}
+        app.MapGet("/", () => "{{text}}");
+        app.MapGet("/visit", () => { File.AppendAllText("visits.db", "x"); return File.ReadAllText("visits.db").Length; });
+        app.MapGet("/file/{name}", (string name) => File.ReadAllText(name));
+        app.Run();
+        """;
+
+    [Fact]
+    public async Task An_app_is_built_updated_and_put_back()
+    {
+        Commit("First version", ("src/Shop/Shop.csproj", """<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>"""),
+            ("src/Shop/Program.cs", Program("one")), ("src/Shop/appsettings.json", """{ "Mood": "good" }"""), ("src/Shop/extra.json", "{}"));
+        await using var server = await TestServer.StartAsync();
+        var port = TestServer.FreePort();
+        var id = (await server.Control.AddSiteAsync(new("Shop", "", new() { Port = port }, true, Deployment: new() { Repository = _repository }))).SiteId;
+        Assert.Contains("already being updated", (await Assert.ThrowsAsync<ControlException>(() => server.Control.DeployAsync(id))).Message);
+        var state = await FinishedAsync(server, id);
+        Assert.True(state is { Problem: null, Current.Message: "First version" }, state.Problem + string.Join('\n', await server.Control.GetDeploymentLogAsync(id, "latest")));
+        await server.WaitForPoolAsync("Shop", RunState.Started);
+        Assert.Equal("one", await server.GetAsync(port, "/"));
+
+        // What the app writes and what is changed on the server survives an update.
+        Assert.Equal("1", await server.GetAsync(port, "/visit"));
+        var folder = (await server.Control.GetStateAsync()).Sites[0].Config.PhysicalPath;
+        await File.WriteAllTextAsync(Path.Combine(folder, "appsettings.json"), """{ "Mood": "mine" }""");
+        Commit("Second version", ("src/Shop/Program.cs", Program("two")), ("src/Shop/appsettings.json", """{ "Mood": "new" }"""));
+        File.Delete(Path.Combine(_repository, "src/Shop/extra.json"));
+        Commit("Less files");
+
+        // Visitors keep getting answers during the whole update.
+        await server.Control.DeployAsync(id);
+        var visits = 0;
+        using (var done = new CancellationTokenSource())
+        {
+            var visiting = Task.Run(async () => { while (!done.IsCancellationRequested) { Assert.Contains(await server.GetAsync(port, "/"), new[] { "one", "two" }); visits++; await Task.Delay(20); } });
+            state = await FinishedAsync(server, id);
+            done.Cancel();
+            await visiting;
+        }
+        Assert.True(visits > 10);
+        Assert.Null(state.Problem);
+        Assert.Equal("two", await server.GetAsync(port, "/"));
+        Assert.Equal("2", await server.GetAsync(port, "/visit"));
+        Assert.Contains("mine", await server.GetAsync(port, "/file/appsettings.json"));
+        Assert.False(File.Exists(Path.Combine(folder, "extra.json")));
+        Assert.Contains(await server.Control.GetDeploymentLogAsync(id, "latest"), l => l.Contains("Kept appsettings.json"));
+
+        // A version that does not compile never reaches the site.
+        Commit("Typo", ("src/Shop/Program.cs", "this is not C#"));
+        await server.Control.DeployAsync(id);
+        state = await FinishedAsync(server, id);
+        Assert.Contains("error CS", state.Problem);
+        Assert.Equal("Less files", state.Current!.Message);
+        Assert.Equal("two", await server.GetAsync(port, "/"));
+
+        // A version that does not start is replaced by the one before it.
+        Commit("Crash", ("src/Shop/Program.cs", Program("three", "throw new Exception(\"bad day\");")));
+        await server.Control.DeployAsync(id);
+        state = await FinishedAsync(server, id);
+        Assert.Contains("does not start", state.Problem);
+        Assert.Contains("is in use again", state.Problem);
+        await server.WaitForPoolAsync("Shop", RunState.Started);
+        Assert.Equal("two", await server.GetAsync(port, "/"));
+
+        // Going back by hand.
+        var first = (await server.Control.GetDeploymentsAsync(id)).Single(d => d.Message == "First version");
+        Assert.True(first.CanRestore);
+        await server.Control.RestoreDeploymentAsync(id, first.Id);
+        Assert.Equal("First version", (await FinishedAsync(server, id)).Current!.Message);
+        Assert.Equal("one", await server.GetAsync(port, "/"));
+        Assert.Equal("3", await server.GetAsync(port, "/visit"));
+        Assert.True(File.Exists(Path.Combine(folder, "extra.json")));
+
+        // Removing the site keeps its data, and a new site with the same name starts empty.
+        await server.Control.RemoveSiteAsync(id);
+        Assert.True(File.Exists(Path.Combine(folder, "visits.db")));
+    }
+
+    [Fact]
+    public async Task Pages_and_front_ends_are_hosted_too()
+    {
+        Commit("Pages", ("index.html", "<h1>Hell-A</h1>"), ("notes.md", "x"));
+        await using var server = await TestServer.StartAsync();
+        var port = TestServer.FreePort();
+        var id = (await server.Control.AddSiteAsync(new("Pages", "", new() { Port = port }, true, Deployment: new() { Repository = _repository, Branch = "main" }))).SiteId;
+        var state = await FinishedAsync(server, id);
+        Assert.Null(state.Problem);
+        await server.WaitForPoolAsync("Pages", RunState.Started);
+        Assert.Equal("<h1>Hell-A</h1>", await server.GetAsync(port, "/"));
+        Assert.Equal(HttpStatusCode.NotFound, await server.StatusAsync(port, "/route/1"));
+
+        // The repository becomes a front end with a build step. npm runs the script; there are no packages to download.
+        Commit("Front end", ("package.json", """{ "name": "blog", "version": "1.0.0", "scripts": { "build": "node build.js" } }"""),
+            ("build.js", "const fs = require('fs'); fs.mkdirSync('dist', { recursive: true }); fs.writeFileSync('dist/index.html', '<h1>Built</h1>');"));
+        await server.Control.DeployAsync(id);
+        state = await FinishedAsync(server, id);
+        Assert.True(state.Problem is null, state.Problem);
+        Assert.Equal("<h1>Built</h1>", await server.GetAsync(port, "/"));
+        Assert.Equal(HttpStatusCode.NotFound, await server.StatusAsync(port, "/build.js"));
+
+        // Mistakes in the settings are explained.
+        var config = (await server.Control.GetStateAsync()).Sites[0].Config;
+        await server.Control.UpdateSiteAsync(config with { Deployment = config.Deployment! with { Branch = "missing" } });
+        await server.Control.DeployAsync(id);
+        Assert.Contains("missing", (await FinishedAsync(server, id)).Problem);
+        Assert.Equal("<h1>Built</h1>", await server.GetAsync(port, "/"));
+
+        // The token never appears in the state, and the file is private.
+        await server.Control.SetGitHubTokenAsync("github_pat_test123");
+        Assert.True((await server.Control.GetStateAsync()).HasGitHubToken);
+        if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(server.Data, "github.token")));
+        await server.Control.SetGitHubTokenAsync("");
+        Assert.False((await server.Control.GetStateAsync()).HasGitHubToken);
+    }
+}

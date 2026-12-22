@@ -4,8 +4,11 @@ using ModernIIS.Becca;
 namespace ModernIIS.Karen;
 
 /// <summary>Recent events for the GUI. Everything also goes to the normal service log.</summary>
-internal sealed class EventLog(ILogger<EventLog> logger)
+internal sealed class EventLog(ILogger<EventLog> logger, Locations locations)
 {
+    private const int KeptDays = 14;
+    private string _file = "";
+
     private readonly Queue<ServerEvent> _events = new();
 
     public void Info(string source, string message) => Add("Information", LogLevel.Information, source, message);
@@ -19,7 +22,26 @@ internal sealed class EventLog(ILogger<EventLog> logger)
         {
             _events.Enqueue(new(DateTimeOffset.Now, name, source, message));
             if (_events.Count > 500) _events.Dequeue();
+            WriteToFile($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {name,-11} {source}: {message}{Environment.NewLine}");
         }
+    }
+
+    /// <summary>One file per day, for what happened before the last restart.</summary>
+    private void WriteToFile(string line)
+    {
+        try
+        {
+            var file = Path.Combine(locations.Logs, $"events-{DateTime.Now:yyyy-MM-dd}.log");
+            if (file != _file)
+            {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(locations.Logs);
+                else Directory.CreateDirectory(locations.Logs, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                foreach (var old in Directory.GetFiles(locations.Logs, "events-*.log").OrderDescending().Skip(KeptDays)) File.Delete(old);
+                _file = file;
+            }
+            File.AppendAllText(file, line);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // a full disk must not stop the server
     }
 
     public IReadOnlyList<ServerEvent> Recent() { lock (_events) return [.. _events]; }

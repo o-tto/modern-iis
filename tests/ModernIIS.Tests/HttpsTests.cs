@@ -128,6 +128,7 @@ public sealed class HttpsTests
         _ = AnswerDnsAsync(dns, () => domainExists);
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("PEBBLE")!, ["-config", Path.Combine(folder, "config.json"), "-dnsserver", dns.LocalEndpoint.ToString()!]) { RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["PEBBLE_VA_NOSLEEP"] = "1";
+        start.Environment["PEBBLE_WFE_NONCEREJECT"] = "30"; // percent of the requests that must be made again
         using var pebble = Process.Start(start)!;
         pebble.BeginOutputReadLine();
         pebble.BeginErrorReadLine();

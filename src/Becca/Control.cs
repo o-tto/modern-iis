@@ -8,10 +8,24 @@ public enum RunState { Stopped, Starting, Started, Stopping, Failed }
 
 public sealed record ServerState(
     string Machine, string Version, string Account, RunState Proxy, int? ProxyPid,
-    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<ServerEvent> Events);
+    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<string> TrustedProxies, bool HasGitHubToken, IReadOnlyList<ServerEvent> Events);
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
-public sealed record SiteState(SiteConfig Config, RunState State, string? Problem);
+/// <param name="Deployment">Only for sites that are built from a repository.</param>
+public sealed record SiteState(SiteConfig Config, RunState State, string? Problem, DeploymentState? Deployment = null);
+
+/// <param name="Step">What is being done now, or null when nothing is.</param>
+/// <param name="Current">The version that is in use.</param>
+/// <param name="Problem">Why the last update failed.</param>
+public sealed record DeploymentState(string? Step, DeploymentItem? Current, string? Problem);
+/// <param name="CanRestore">Only the last few versions are kept.</param>
+public sealed record DeploymentItem(string Id, DateTimeOffset Time, string Commit, string Message, string? Problem, bool CanRestore);
+
+public enum StatisticsPeriod { Minute, Hour, Day, Week }
+/// <param name="Milliseconds">The average, or null when nothing was measured.</param>
+public sealed record StatisticsPoint(long Requests, double? Milliseconds);
+/// <param name="Start">When the first point begins; every next one is a step later.</param>
+public sealed record Statistics(DateTimeOffset Start, double StepSeconds, long Requests, double? Milliseconds, IReadOnlyList<StatisticsPoint> Points);
 
 public sealed record PoolState(
     PoolConfig Config, string Site, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem);
@@ -22,10 +36,12 @@ public sealed record CertificateState(CertificateConfig Config, string? IssuedBy
 public sealed record ServerEvent(DateTimeOffset Time, string Level, string Source, string Message);
 public sealed record OutputLine(DateTimeOffset Time, bool IsError, string Text);
 /// <param name="Type">Null looks at the folder to find out.</param>
-public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately, SiteType? Type = null);
+public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately, SiteType? Type = null,
+    DeploymentConfig? Deployment = null, string ForwardTo = "", string ForwardAuthority = "");
 /// <param name="Warning">Set when the site was saved but its folder does not hold an app that can run.</param>
 public sealed record SaveResult(int SiteId, string? Warning);
 public sealed record NewCertificate(CertificateSource Source, IReadOnlyList<string> Hosts);
+public sealed record GitHubToken(string Token);
 public sealed record HistoryItem(string Id, DateTimeOffset Time, string Description);
 public sealed record ApiError(string Error);
 
@@ -76,6 +92,28 @@ public sealed class ControlClient : IDisposable
     public Task<HistoryItem[]> GetHistoryAsync() => Send<HistoryItem[]>(HttpMethod.Get, "history");
     public Task RestoreAsync(string id) => Send<object>(HttpMethod.Post, $"history/{id}/restore");
     public Task ReloadAsync() => Send<object>(HttpMethod.Post, "reload");
+
+    /// <summary>Gets the newest version from the repository, builds it and puts it in use. Returns at once; the state tells how it goes.</summary>
+    public Task DeployAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/deploy");
+    public Task RestoreDeploymentAsync(int site, string id) => Send<object>(HttpMethod.Post, $"sites/{site}/deployments/{id}/restore");
+    public Task<DeploymentItem[]> GetDeploymentsAsync(int site) => Send<DeploymentItem[]>(HttpMethod.Get, $"sites/{site}/deployments");
+    public Task<string[]> GetDeploymentLogAsync(int site, string id) => Send<string[]>(HttpMethod.Get, $"sites/{site}/deployments/{id}/log");
+    /// <summary>For private repositories. An empty token removes it.</summary>
+    public Task SetGitHubTokenAsync(string token) => Send<object>(HttpMethod.Put, "github-token", new GitHubToken(token));
+
+    /// <param name="site">0 for the whole server.</param>
+    public Task<Statistics> GetStatisticsAsync(int site, StatisticsPeriod period) => Send<Statistics>(HttpMethod.Get, $"statistics/{site}/{period}");
+    public Task UpdateTrustedProxiesAsync(IReadOnlyList<string> addresses) => Send<object>(HttpMethod.Put, "trusted-proxies", addresses);
+
+    /// <summary>Asks the server to stop, and waits until its process has ended. Sites get time to finish their requests.</summary>
+    public async Task ShutdownAsync()
+    {
+        var pid = await Send<int>(HttpMethod.Post, "shutdown");
+        try { using var process = System.Diagnostics.Process.GetProcessById(pid); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2)); }
+        catch (ArgumentException) { } // already gone
+        catch (System.ComponentModel.Win32Exception) { await Task.Delay(3000); } // a process of another account
+        catch (TimeoutException e) { throw new ControlException("The server is still busy stopping its sites.", e); }
+    }
 
     private async Task<T> Send<T>(HttpMethod method, string path, object? body = null)
     {

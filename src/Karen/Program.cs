@@ -6,6 +6,13 @@ using ModernIIS.Becca;
 using ModernIIS.Karen;
 
 var locations = Locations.ForServer();
+if (args is ["--stop"])
+{
+    using var client = new ControlClient(locations.ControlEndpoint);
+    try { await client.ShutdownAsync(); Console.WriteLine("Modern IIS is stopped."); return 0; }
+    catch (ControlException e) when (e.InnerException is not null and not TimeoutException) { return 0; } // it was not running
+    catch (ControlException e) { Console.Error.WriteLine(e.Message); return 1; }
+}
 FileStream singleInstance;
 ConfigStore store;
 Accounts accounts;
@@ -21,8 +28,11 @@ try
 catch (Exception e) when (e is InvalidOperationException or ConfigException or IOException or UnauthorizedAccessException)
 {
     Console.Error.WriteLine(e.Message);
+    // When the manager started this process, nobody sees the console.
+    try { File.WriteAllText(Path.Combine(locations.Data, Locations.StartProblem), e.Message); } catch (Exception f) when (f is IOException or UnauthorizedAccessException) { }
     return 1;
 }
+File.Delete(Path.Combine(locations.Data, Locations.StartProblem));
 
 using (singleInstance)
 {
@@ -43,7 +53,7 @@ using (singleInstance)
 
     var app = builder.Build();
     app.UseRouting();
-    ControlApi.Map(app, app.Services.GetRequiredService<Supervisor>());
+    ControlApi.Map(app, app.Services.GetRequiredService<Supervisor>(), app.Lifetime.StopApplication);
     await app.StartAsync();
     ControlApi.Open(locations.ControlEndpoint, accounts);
     await app.WaitForShutdownAsync();

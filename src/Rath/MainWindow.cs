@@ -28,6 +28,8 @@ public sealed class MainWindow : Window
     private sealed record PoolRow(string Name, string Status, string Process, string Memory, string Identity, string Site, int Failures);
     private sealed record CertificateRow(string Name, string Hosts, string IssuedBy, string Expires, string Status);
     private sealed record HistoryRow(string Id, string Time, string Description);
+    private sealed record DeploymentRow(string Id, string Time, string Commit, string Message, string Status, bool CanRestore);
+    private sealed record LogRow(int Line, string Text);
     private sealed record EventRow(string Time, string Level, string Source, string Message);
     private sealed record OutputRow(string Time, string Kind, string Text);
 
@@ -48,15 +50,22 @@ public sealed class MainWindow : Window
     private string? _connectionProblem;
     private OutputLine[] _output = [];
     private HistoryItem[] _history = [];
+    private DeploymentItem[] _deployments = [];
+    private string[] _log = [];
+    private Dashboard? _dashboard;
+    private Statistics? _statistics;
+    private readonly bool _startServer;
+    private string _logVersion = "latest";
     private bool _refreshing, _selectingInCode;
     private DataGrid? _list;
     private System.Collections.IList _rows = Array.Empty<object>();
     private string _actionsKey = "", _treeKey = "";
     private List<ActionLink> _currentLinks = [];
 
-    public MainWindow(ControlClient control)
+    /// <param name="startServer">Start the server when it is not running yet.</param>
+    public MainWindow(ControlClient control, bool startServer)
     {
-        _control = control;
+        (_control, _startServer) = (control, startServer);
         Title = "Modern Internet Information Services (IIS) Manager";
         Width = 1100;
         Height = 680;
@@ -72,7 +81,7 @@ public sealed class MainWindow : Window
             if (_tree.SelectedItem is TreeViewItem { Tag: Location target } item && e.Source is Visual source && source.FindAncestorOfType<TreeViewItem>(includeSelf: true) == item && source.FindAncestorOfType<ToggleButton>(includeSelf: true) is null) Go(target);
         };
         _timer.Tick += (_, _) => _ = RefreshAsync();
-        Opened += (_, _) => { ShowPage(); _ = RefreshAsync(); _timer.Start(); };
+        Opened += (_, _) => _ = OpenAsync();
         Closed += (_, _) => { _timer.Stop(); _control.Dispose(); };
         KeyDown += (_, e) => { if (e.Key == Key.F5) _ = RefreshAsync(); };
     }
@@ -191,6 +200,35 @@ public sealed class MainWindow : Window
         _ = RefreshAsync();
     }
 
+    private async Task OpenAsync()
+    {
+        ShowPage();
+        await RefreshAsync();
+        if (_state is null && _startServer)
+        {
+            try { await StartServerAsync(); }
+            catch (ControlException e) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
+        }
+        _timer.Start();
+    }
+
+    private async Task StartServerAsync()
+    {
+        _status.Text = "Starting the server...";
+        _refreshing = true; // the timer would only report that there is no connection yet
+        try { await LocalServer.StartAsync(_control); }
+        finally { _refreshing = false; }
+        await RefreshAsync();
+    }
+
+    private async Task StopServerAsync()
+    {
+        _status.Text = "Stopping the server...";
+        _refreshing = true;
+        try { await _control.ShutdownAsync(); }
+        finally { _refreshing = false; }
+    }
+
     private SiteState? CurrentSite => _state?.Sites.FirstOrDefault(s => s.Config.Id == _location.SiteId);
     private PoolState? PoolOf(SiteState? site) => _state?.Pools.FirstOrDefault(p => p.Config.Name == site?.Config.ApplicationPool);
 
@@ -203,6 +241,9 @@ public sealed class MainWindow : Window
             _state = await _control.GetStateAsync();
             _output = _location.Page == "output" && PoolOf(CurrentSite) is { } pool ? await _control.GetOutputAsync(pool.Config.Name) : [];
             _history = _location.Page == "history" ? await _control.GetHistoryAsync() : [];
+            _deployments = _location.Page == "deployments" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentsAsync(_location.SiteId) : [];
+            _log = _location.Page == "deploylog" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentLogAsync(_location.SiteId, _logVersion) : [];
+            _statistics = _dashboard is not null ? await _control.GetStatisticsAsync(_location.SiteId, _dashboard.Period) : null;
             _connectionProblem = null;
         }
         catch (ControlException e) { _state = null; _connectionProblem = e.Message; }
@@ -227,6 +268,8 @@ public sealed class MainWindow : Window
         _back.IsEnabled = _past.Count > 0;
         _forward.IsEnabled = _future.Count > 0;
         _list = null;
+        _dashboard = null;
+        _statistics = null;
         _rows = Array.Empty<object>();
         _body.Content = _location.Page switch
         {
@@ -234,10 +277,10 @@ public sealed class MainWindow : Window
                 new("Application Pools", "pools", new("pools")), new("Sites", "globe", new("sites")),
                 new("Server Certificates", "certificate", new("certificates")), new("Worker Processes", "workers", new("workers")),
                 new("Configuration History", "history", new("history")), new("Event Log", "events", new("events"))),
-            "site" => Features(
-                new("Console Output", "console", _location with { Page = "output" }), new("Event Log", "events", _location with { Page = "events" }),
-                new("Worker Process", "workers", _location with { Page = "workers" })),
-            "sites" => _list = List(row => Go(new("site", ((SiteRow)row).Id)), ("Name", "Name", 150), ("ID", "Id", 40), ("Status", "Status", 120), ("Binding", "Binding", 190), ("Path", "Path", 0)),
+            "site" => Features([.. SiteFeatures()]),
+            "deployments" => _list = List(row => ShowLog(((DeploymentRow)row).Id), ("Time", "Time", 130), ("Version", "Commit", 75), ("Description", "Message", 0), ("Status", "Status", 190)),
+            "deploylog" => _list = List(null, ("Line", "Line", 50), ("Text", "Text", 0)),
+            "sites" => _list = List(row => Go(new("site", ((SiteRow)row).Id)), ("Name", "Name", 150), ("ID", "Id", 40), ("Status", "Status", 120), ("Binding", "Binding", 190), ("Content", "Path", 0)),
             "pools" => _list = List(row => _ = EditPoolAsync(((PoolRow)row).Name), ("Name", "Name", 140), ("Status", "Status", 80), ("Process ID", "Process", 75), ("Identity", "Identity", 120), ("Website", "Site", 0), ("Recent failures", "Failures", 100)),
             "workers" => _list = List(null, ("Application Pool Name", "Name", 170), ("Process ID", "Process", 80), ("State", "Status", 90), ("Memory", "Memory", 100), ("Identity", "Identity", 0)),
             "certificates" => _list = List(null, ("Name", "Name", 190), ("Issued To", "Hosts", 150), ("Issued By", "IssuedBy", 130), ("Expiration Date", "Expires", 100), ("Status", "Status", 0)),
@@ -248,11 +291,27 @@ public sealed class MainWindow : Window
         UpdateContent();
     }
 
+    private IEnumerable<Feature> SiteFeatures()
+    {
+        var site = CurrentSite?.Config;
+        if (site?.Deployment is not null) yield return new("Deployments", "deploy", _location with { Page = "deployments" });
+        if (site?.Type != SiteType.Proxy) yield return new("Console Output", "console", _location with { Page = "output" });
+        if (site?.Type != SiteType.Proxy) yield return new("Worker Process", "workers", _location with { Page = "workers" });
+        yield return new("Event Log", "events", _location with { Page = "events" });
+    }
+
+    private void ShowLog(string version)
+    {
+        _logVersion = version;
+        Go(_location with { Page = "deploylog" });
+    }
+
     private void UpdateContent()
     {
         UpdateTree();
         UpdateHeading();
         if (_list is not null) UpdateList();
+        _dashboard?.Show(_statistics);
         UpdateActions();
         _body.IsVisible = _state is not null;
         _status.Text = _state is null ? (_connectionProblem is null ? "Connecting..." : "Not connected")
@@ -292,15 +351,10 @@ public sealed class MainWindow : Window
         list.SelectionChanged += (_, _) => UpdateActions();
         void Open() { if (list.SelectedItem is Feature feature) Go(feature.Target); }
 
-        var group = Ui.Text("Modern IIS", bold: true, color: "#1E395B");
-        return new DockPanel
-        {
-            Children =
-            {
-                new Border { Background = Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = group }.DockTo(Dock.Top),
-                list,
-            },
-        };
+        _dashboard = new Dashboard(() => _ = RefreshAsync());
+        return new DockPanel { Children = { Group("Overview").DockTo(Dock.Top), _dashboard.DockTo(Dock.Top), Group("Modern IIS").DockTo(Dock.Top), list } };
+
+        static Border Group(string title) => new() { Background = Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = Ui.Text(title, bold: true, color: "#1E395B") };
     }
 
     private void UpdateHeading()
@@ -311,13 +365,16 @@ public sealed class MainWindow : Window
         {
             "server" => ("server", $"{machine} Home"), "sites" => ("globe", "Sites"), "pools" => ("pools", "Application Pools"),
             "site" => ("globe", $"{site?.Config.Name} Home"), "workers" => ("workers", "Worker Processes"),
-            "output" => ("console", "Console Output"), "certificates" => ("certificate", "Server Certificates"), "history" => ("history", "Configuration History"), _ => ("events", "Event Log"),
+            "output" => ("console", "Console Output"), "deployments" => ("deploy", "Deployments"), "deploylog" => ("deploy", "Build Log"), "certificates" => ("certificate", "Server Certificates"), "history" => ("history", "Configuration History"), _ => ("events", "Event Log"),
         };
         _title.Children.Clear();
         _title.Children.AddRange([Icons.Get(icon, 34), Ui.Text(title, 19, color: "#1E395B")]);
 
         var pool = PoolOf(site);
-        _problem.Text = _connectionProblem ?? (site is null ? null : pool?.Problem ?? site.Problem) ?? "";
+        var deployment = site?.Deployment;
+        var busy = deployment?.Step is { } step ? $"Updating: {step}..." : null;
+        _problem.Text = _connectionProblem ?? busy ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
+        _problem.Foreground = Brush.Parse(busy is null ? "#A80000" : "#1E395B");
         _problem.IsVisible = _problem.Text != "";
 
         List<string> path = [machine];
@@ -370,13 +427,15 @@ public sealed class MainWindow : Window
         var pools = site is null ? _state.Pools : _state.Pools.Where(p => p.Config.Name == site.Config.ApplicationPool);
         System.Collections.IList rows = _location.Page switch
         {
-            "sites" => _state.Sites.Select(s => new SiteRow(s.Config.Id, s.Config.Name, s.State + (s.Problem is null ? "" : " (problem)"), string.Join(", ", s.Config.Bindings.Select(Ui.Describe)), s.Config.PhysicalPath)).ToList(),
+            "sites" => _state.Sites.Select(s => new SiteRow(s.Config.Id, s.Config.Name, s.State + (s.Deployment?.Step is not null ? " (updating)" : s.Problem is null ? "" : " (problem)"), string.Join(", ", s.Config.Bindings.Select(Ui.Describe)), s.Config.Deployment?.Repository ?? (s.Config.Type == SiteType.Proxy ? s.Config.ForwardTo : s.Config.PhysicalPath))).ToList(),
             "pools" => pools.Select(Row).Select(r => r with { Memory = "" }).ToList(), // not shown here, so it should not redraw the list
             "workers" => pools.Where(p => p.Pid is not null).Select(Row).ToList(),
             "certificates" => _state.Certificates.Select(c => new CertificateRow(c.Config.Name, string.Join(", ", c.Config.Hosts), c.IssuedBy ?? "", c.Expires?.ToLocalTime().ToString("yyyy-MM-dd") ?? "", c.Problem ?? "Ready")).ToList(),
             "history" => _history.Select(h => new HistoryRow(h.Id, h.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), h.Description)).ToList(),
             "output" => _output.Reverse().Select(l => new OutputRow(l.Time.ToLocalTime().ToString("HH:mm:ss"), l.IsError ? "Error" : "Output", l.Text)).ToList(),
-            _ => _state.Events.Reverse().Where(e => site is null || e.Source == $"Hank ({site.Config.ApplicationPool})").Select(e => new EventRow(e.Time.ToLocalTime().ToString("HH:mm:ss"), e.Level, e.Source, e.Message)).ToList(),
+            "deployments" => _deployments.Select(d => new DeploymentRow(d.Id, d.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), d.Commit, d.Message, d.Problem is not null ? "Failed: " + d.Problem : d.Id == site?.Deployment?.Current?.Id ? "In use" : "", d.CanRestore)).ToList(),
+            "deploylog" => _log.Select((text, i) => new LogRow(i + 1, text)).ToList(),
+            _ => _state.Events.Reverse().Where(e => site is null || e.Source == $"Hank ({site.Config.ApplicationPool})" || e.Source == $"Ashby ({site.Config.Name})").Select(e => new EventRow(e.Time.ToLocalTime().ToString("HH:mm:ss"), e.Level, e.Source, e.Message)).ToList(),
         };
         if (_rows.Cast<object>().SequenceEqual(rows.Cast<object>())) return;
 
@@ -385,10 +444,11 @@ public sealed class MainWindow : Window
         _rows = rows;
         _list.ItemsSource = rows;
         _list.SelectedItem = selected is null ? null : rows.Cast<object>().FirstOrDefault(r => selected.Equals(KeyOf(r)));
+        if (_location.Page == "deploylog" && rows.Count > 0) _list.ScrollIntoView(rows[^1], null); // follow a build while it runs
         _selectingInCode = false;
 
         PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", $"{p.MemoryBytes / 1024 / 1024:N0} MB", _state.Account, p.Site, p.RecentFailures);
-        static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, CertificateRow c => c.Name, HistoryRow h => h.Id, _ => row };
+        static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, CertificateRow c => c.Name, HistoryRow h => h.Id, DeploymentRow d => d.Id, _ => row };
     }
 
     // ---- Actions ----
@@ -396,13 +456,19 @@ public sealed class MainWindow : Window
     private void UpdateActions()
     {
         List<ActionLink> links = [];
-        if (_state is null) links.Add(new("Try to connect again", "restart", RefreshAsync));
+        if (_state is null)
+        {
+            links.Add(new("Try to connect again", "restart", RefreshAsync));
+            if (LocalServer.CanStart) links.AddRange([ActionLink.Header("Manage Server"), new("Start", "start", StartServerAsync)]);
+        }
         else
         {
             var site = _location.Page == "sites" ? _state.Sites.FirstOrDefault(s => s.Config.Id == (_list?.SelectedItem as SiteRow)?.Id) : CurrentSite;
             var pool = _location.Page is "pools" or "workers" && _list?.SelectedItem is PoolRow row ? _state.Pools.FirstOrDefault(p => p.Config.Name == row.Name) : null;
             if (_location.Page is "server" or "sites") links.Add(new("Add Website...", "add", AddSiteAsync));
             if (_location.Page == "server") links.AddRange([new("View Application Pools", "pools", () => Visit(new("pools"))), new("View Sites", "globe", () => Visit(new("sites")))]);
+            if (_location.Page == "server") links.AddRange(ServerLinks());
+            if (_location.Page is "deployments" or "deploylog" && site is not null) links.AddRange(DeploymentLinks(site, _list?.SelectedItem as DeploymentRow));
             if (_location.Page is "site" or "sites" && site is not null) links.AddRange(SiteLinks(site));
             if (site is not null && _location.Page == "output") links.AddRange(PoolLinks(PoolOf(site)));
             if (_location.Page is "pools" or "workers") links.AddRange(PoolLinks(pool));
@@ -435,6 +501,46 @@ public sealed class MainWindow : Window
         return button;
     }
 
+    private IEnumerable<ActionLink> ServerLinks()
+    {
+        yield return ActionLink.Header("Manage Server");
+        if (LocalServer.CanStart)
+        {
+            yield return new("Restart", "restart", async () =>
+            {
+                if (!await MessageDialog.AskAsync(this, "Restart Server", "All sites are unavailable for a moment. Continue?")) return;
+                await StopServerAsync();
+                await StartServerAsync();
+            });
+            yield return new("Start", "start", StartServerAsync, false);
+        }
+        yield return new("Stop", "stop", async () => { if (await MessageDialog.AskAsync(this, "Stop Server", "This stops all sites on this server. Continue?")) await StopServerAsync(); });
+        yield return ActionLink.Header("Settings");
+        yield return new("GitHub Access...", "deploy", () => new GitHubAccessDialog(_control, _state!.HasGitHubToken).ShowDialog<bool?>(this));
+        yield return new("Trusted Proxies...", "settings", () => new TrustedProxiesDialog(_control, _state!.TrustedProxies).ShowDialog<bool?>(this));
+    }
+
+    private IEnumerable<ActionLink> DeploymentLinks(SiteState site, DeploymentRow? selected)
+    {
+        var id = site.Config.Id;
+        var idle = site.Deployment?.Step is null;
+        yield return ActionLink.Header("Repository");
+        yield return new("Update from Repository", "deploy", async () =>
+        {
+            await _control.DeployAsync(id);
+            if (_location.Page != "deploylog") ShowLog("latest"); else _logVersion = "latest";
+        }, idle);
+        yield return new("Deployment Settings...", "settings", () => new DeploymentSettingsDialog(_control, site.Config).ShowDialog<bool?>(this));
+        if (_location.Page == "deploylog") yield break;
+        yield return new("View Last Build Log", "console", () => { ShowLog("latest"); return Task.CompletedTask; });
+        if (selected is null) yield break;
+        yield return ActionLink.Header("Version " + selected.Commit);
+        yield return new("Go Back to This Version", "history", async () =>
+        {
+            if (await MessageDialog.AskAsync(this, "Deployments", $"Go back to version {selected.Commit}, \"{selected.Message}\"? Data that the app has saved stays as it is now.")) await _control.RestoreDeploymentAsync(id, selected.Id);
+        }, idle && selected.CanRestore);
+    }
+
     private IEnumerable<ActionLink> SiteLinks(SiteState site)
     {
         var config = site.Config;
@@ -446,14 +552,19 @@ public sealed class MainWindow : Window
             var dialog = new BasicSettingsDialog(_control, config);
             if (await dialog.ShowDialog<bool?>(this) == true) await WarnAsync(dialog.Result);
         });
-        yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool));
-        yield return ActionLink.Separator;
-        yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)));
+        if (config.Type != SiteType.Proxy)
+        {
+            yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool));
+            yield return ActionLink.Separator;
+            yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)));
+        }
         yield return new("Remove", "remove", async () =>
         {
-            if (await MessageDialog.AskAsync(this, "Confirm Remove", $"Are you sure you want to remove the site '{config.Name}'? Its files will not be deleted."))
+            var files = config.Type == SiteType.Proxy ? "" : config.Deployment is null ? " Its files will not be deleted." : $" Its files, including data that the app saved, stay in {config.PhysicalPath}.";
+            if (await MessageDialog.AskAsync(this, "Confirm Remove", $"Are you sure you want to remove the site '{config.Name}'?{files}"))
                 await _control.RemoveSiteAsync(config.Id);
         });
+        if (config.Deployment is not null) foreach (var link in DeploymentLinks(site, null).Take(3)) yield return link;
         yield return ActionLink.Header("Manage Website");
         yield return new("Restart", "restart", () => _control.SiteActionAsync(config.Id, "restart"), running);
         yield return new("Start", "start", () => _control.SiteActionAsync(config.Id, "start"), !running);
@@ -551,6 +662,6 @@ public sealed class MainWindow : Window
 
     private async Task WarnAsync(SaveResult? result)
     {
-        if (result?.Warning is { } warning) await MessageDialog.ShowAsync(this, "The site was saved, but the app cannot run yet", warning);
+        if (result?.Warning is { } warning) await MessageDialog.ShowAsync(this, "The site was saved, but it does not work yet", warning);
     }
 }

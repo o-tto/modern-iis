@@ -22,5 +22,15 @@ jobs:
         run: |
           go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
           echo "PEBBLE=$(go env GOPATH)/bin/pebble" >> "$GITHUB_ENV"
+      # What people run. The second time replaces a server that is running.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./run.cmd build
+          if ($LASTEXITCODE) { exit 1 }
+          $server = Start-Process app/server/ModernIIS.Karen.exe -WindowStyle Hidden -PassThru
+          for ($i = 0; $i -lt 100 -and -not (Get-ChildItem \\.\pipe\ | Where-Object Name -like 'ModernIIS.Karen.*'); $i++) { Start-Sleep -Milliseconds 100 }
+          ./run.cmd build
+          if ($LASTEXITCODE -or -not $server.HasExited) { exit 1 }
       - run: dotnet build src/Rath -c Release
       - run: dotnet test tests/ModernIIS.Tests -c Release --logger "console;verbosity=normal"

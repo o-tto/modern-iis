@@ -28,7 +28,8 @@ internal static unsafe class LinuxHost
 
         if (chdir(options.Directory) != 0)
         {
-            Console.Error.WriteLine($"The account '{Environment.GetEnvironmentVariable("HANK_ACCOUNT")}' cannot open {options.Directory} ({new Win32Exception(Marshal.GetLastPInvokeError()).Message}). "
+            var problem = Marshal.GetLastPInvokeError(); // before anything else can overwrite it
+            Console.Error.WriteLine($"The account '{Environment.GetEnvironmentVariable("HANK_ACCOUNT")}' cannot open {options.Directory} ({new Win32Exception(problem).Message}). "
                 + "Give it read access, or move the app out of your home folder, for example to /srv.");
             return 126;
         }
@@ -37,7 +38,8 @@ internal static unsafe class LinuxHost
         string?[] arguments = [options.Name, .. options.Arguments, null];
         string?[] environment = [.. Options.AppEnvironment().Select(e => $"{e.Key}={e.Value}"), null];
         execve(options.Program, arguments, environment);
-        Console.Error.WriteLine($"Cannot run {options.Program}: {new Win32Exception(Marshal.GetLastPInvokeError()).Message}.");
+        var error = Marshal.GetLastPInvokeError();
+        Console.Error.WriteLine($"Cannot run {options.Program}: {new Win32Exception(error).Message}.");
         return 127;
     }
 
@@ -53,7 +55,9 @@ internal static unsafe class LinuxHost
 
     private static void Check(int result, string action)
     {
-        if (result != 0) throw new Win32Exception(Marshal.GetLastPInvokeError(), $"cannot {action}: {new Win32Exception(Marshal.GetLastPInvokeError()).Message}");
+        if (result == 0) return;
+        var error = Marshal.GetLastPInvokeError();
+        throw new Win32Exception(error, $"cannot {action}: {new Win32Exception(error).Message}");
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct CapabilityHeader { public uint Version; public int Pid; }

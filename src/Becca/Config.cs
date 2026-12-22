@@ -7,15 +7,19 @@ public sealed record ServerConfig
     public IReadOnlyList<PoolConfig> ApplicationPools { get; init; } = [];
     public IReadOnlyList<CertificateConfig> Certificates { get; init; } = [];
     public LetsEncryptConfig LetsEncrypt { get; init; } = new();
+
+    /// <summary>Addresses or ranges (10.8.0.0/24) of reverse proxies in front of this server. Only they are believed about who the visitor is.</summary>
+    public IReadOnlyList<string> TrustedProxies { get; init; } = [];
 }
 
-/// <summary>App is a published ASP.NET Core app. Static is a folder with files, such as a built front end.</summary>
-public enum SiteType { App, Static }
+/// <summary>App is a published ASP.NET Core app. Static is a folder with files, such as a built front end. Proxy passes everything to another server.</summary>
+public enum SiteType { App, Static, Proxy }
 
 public sealed record SiteConfig
 {
     public int Id { get; init; }
     public required string Name { get; init; }
+    /// <summary>Empty for a proxy site, just like the application pool.</summary>
     public required string PhysicalPath { get; init; }
     public required string ApplicationPool { get; init; }
     public IReadOnlyList<BindingConfig> Bindings { get; init; } = [];
@@ -24,11 +28,42 @@ public sealed record SiteConfig
     /// <summary>Static sites only: unknown addresses show index.html, so that the front end can route them itself.</summary>
     public bool SinglePageApp { get; init; }
 
+    /// <summary>Proxy sites only: the other server, such as http://10.8.0.2:8080.</summary>
+    public string ForwardTo { get; init; } = "";
+
+    /// <summary>Proxy sites only: a certificate authority (PEM) to trust for that server, besides the public ones.</summary>
+    public string ForwardAuthority { get; init; } = "";
+
+    /// <summary>Set when the site is built from a Git repository. Its folder then belongs to Modern IIS.</summary>
+    public DeploymentConfig? Deployment { get; init; }
+
     /// <summary>Sends visitors of the http bindings to the first https binding.</summary>
     public bool RedirectToHttps { get; init; }
 
     /// <summary>Follows the Start and Stop actions, so a stopped site stays stopped after a reboot.</summary>
     public bool AutoStart { get; init; } = true;
+}
+
+public sealed record DeploymentConfig
+{
+    /// <summary>https://github.com/owner/name, another https address, or the full path of a repository on this machine.</summary>
+    public required string Repository { get; init; }
+    /// <summary>Empty uses the default branch.</summary>
+    public string Branch { get; init; } = "";
+    /// <summary>The project file or folder inside the repository. Empty looks for it.</summary>
+    public string Project { get; init; } = "";
+    /// <summary>The name of the working folder. Chosen by the server.</summary>
+    public string Folder { get; init; } = "";
+
+    /// <summary>Accepts the short form owner/name as well.</summary>
+    public static string FullAddress(string repository)
+    {
+        var text = repository.Trim();
+        if (Path.IsPathFullyQualified(text)) return text;
+        text = text.TrimEnd('/');
+        if (text.StartsWith("github.com/", StringComparison.OrdinalIgnoreCase)) text = "https://" + text;
+        return !text.Contains(':') && text.Split('/') is [{ Length: > 0 }, { Length: > 0 }] ? "https://github.com/" + text : text;
+    }
 }
 
 public sealed record BindingConfig
