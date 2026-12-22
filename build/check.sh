@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 if [ "${OS:-}" = Windows_NT ]; then
   program=release/win-x64/ModernIIS.exe
   user=$(powershell -NoProfile -Command "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value" | tr -d '\r')
-  data=$(cygpath -m "$LOCALAPPDATA")/ModernIIS; www=$(cygpath -m "$USERPROFILE")/modern-iis-check; installed=$(cygpath -m "$PROGRAMDATA")/ModernIIS
+  data=$(cygpath -m "$LOCALAPPDATA")/ModernIIS; www=$(cygpath -m "$USERPROFILE")/modern-iis-check; installed=$(cygpath -m "$ProgramData")/ModernIIS
   crash() { taskkill //F //IM ModernIIS.Karen.exe >/dev/null; }
 else
   program=release/linux-x64/ModernIIS; chmod +x "$program"

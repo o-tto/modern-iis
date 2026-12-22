@@ -14,6 +14,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
   package:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, rid: win-x64, file: ModernIIS.exe }
