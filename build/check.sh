@@ -31,8 +31,9 @@ for folder in "$www" "$apps"; do
 done
 # And one that is built from its source, in a place where the account for builds can read it.
 if [ "${OS:-}" = Windows_NT ]; then repository=C:/modern-iis-check.git; else repository=/srv/modern-iis-check.git; fi
+# Copied, because linked files would keep the closed permissions of the temporary folder.
 source=$(mktemp -d); cp tests/SampleApp/*.cs tests/SampleApp/*.csproj Directory.Build.props "$source"
-git -C "$source" init -q; git -C "$source" add .; git -C "$source" -c user.name=check -c user.email=check@example.com commit -qm check; git clone -q --bare "$source" "$repository"
+git -C "$source" init -q; git -C "$source" add .; git -C "$source" -c user.name=check -c user.email=check@example.com commit -qm check; git clone -q --bare --no-hardlinks "$source" "$repository"
 cat > "$data/modern-iis.json" <<JSON
 { "sites": [
     { "id": 1, "name": "check", "physicalPath": "$www", "applicationPool": "check", "type": "static", "bindings": [{ "port": 8024 }] },
