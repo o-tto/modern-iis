@@ -7,7 +7,7 @@ namespace ModernIIS.Hank;
 /// <summary>Runs the app as the account of its site. .NET itself can only do that for accounts with a password. Needs LocalSystem.</summary>
 internal static unsafe class WindowsAccount
 {
-    private const int Service = 5, Inherit = 1, UseStandardHandles = 0x100, UnicodeEnvironment = 0x400;
+    private const int Service = 5, VirtualAccount = 4, Inherit = 1, UseStandardHandles = 0x100, UnicodeEnvironment = 0x400;
     private const int AccessDenied = 5, BadDirectory = 267;
 
     /// <param name="account">Domain\name.</param>
@@ -16,7 +16,7 @@ internal static unsafe class WindowsAccount
         var parts = account.Split('\\');
         // LocalSystem has these rights, but they have to be switched on.
         foreach (var right in new[] { "SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege", "SeBackupPrivilege", "SeRestorePrivilege" }) SwitchOn(right);
-        if (!LogonUserExExW(parts[1], parts[0], null, Service, 0, 0, out var token, 0, 0, 0, 0)) throw Problem($"cannot sign in as '{account}'");
+        if (!LogonUserExExW(parts[1], parts[0], null, Service, VirtualAccount, 0, out var token, 0, 0, 0, 0)) throw Problem($"cannot sign in as '{account}'");
         fixed (char* name = parts[1])
         {
             // The app gets its own folders for temporary files and keys, such as those of login cookies.
