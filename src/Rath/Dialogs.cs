@@ -222,7 +222,13 @@ internal sealed class PathField : Grid
         if (!Locations.UsesService || !Path.IsPathFullyQualified(Value) || Path.GetPathRoot(Value) == Value) return;
         try
         {
-            if (!Directory.Exists(Value) || await control.GetAccountAsync(pool) is not { Length: > 0 } account || InstalledService.HasAccess(Value, account)) return;
+            if (!Directory.Exists(Value) || await control.GetAccountAsync(pool) is not { Length: > 0 } account) return;
+            if (InstalledService.HasAccess(Value, account))
+            {
+                // Only possible in a folder of this user. A shared one, such as in /srv, already works and is the choice of its owner.
+                try { InstalledService.KeepOtherSitesOut(Value, account); } catch (IOException) { }
+                return;
+            }
             var window = (Window)TopLevel.GetTopLevel(this)!;
             if (await MessageDialog.AskAsync(window, window.Title!, $"This site runs as its own user, which cannot use {Value} yet. Give it access to this folder?"))
                 InstalledService.GiveAccess(Value, account);

@@ -2,6 +2,7 @@
 # Installs the packed program as a person would, crashes it, updates it, removes it, and checks that the settings survive all of it. Run it as administrator or root.
 # For CI and throwaway machines only: it replaces the sites of the current user.
 set -euo pipefail
+trap '[ $? = 0 ] || { echo "--- The log of the server:"; tail -n 60 "${installed:-none}"/logs/*.log; } || true' EXIT
 [ -n "${CI:-}" ] || { echo "This changes the machine. It is meant for CI."; exit 1; }
 cd "$(dirname "$0")/.."
 if [ "${OS:-}" = Windows_NT ]; then

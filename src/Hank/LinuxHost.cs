@@ -14,7 +14,8 @@ internal static unsafe class LinuxHost
 
         if (options.Uid is { } uid && options.Gid is { } gid)
         {
-            Check(setgroups(0, 0), "drop groups");
+            var group = options.Group ?? 0;
+            Check(setgroups(options.Group is null ? 0u : 1u, &group), "drop groups");
             Check(setgid(gid), "switch group");
             if (options.NetBind) Check(prctl(SetKeepCapabilities, 1, 0, 0, 0), "keep capabilities");
             Check(setuid(uid), "switch account");
@@ -65,7 +66,7 @@ internal static unsafe class LinuxHost
 
     [DllImport("libc")] private static extern int setsid();
     [DllImport("libc")] private static extern int getppid();
-    [DllImport("libc", SetLastError = true)] private static extern int setgroups(nuint size, nint list);
+    [DllImport("libc", SetLastError = true)] private static extern int setgroups(nuint size, uint* list);
     [DllImport("libc", SetLastError = true)] private static extern int setgid(uint gid);
     [DllImport("libc", SetLastError = true)] private static extern int setuid(uint uid);
     [DllImport("libc", SetLastError = true)] private static extern int capset(CapabilityHeader* header, CapabilityData* data);

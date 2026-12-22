@@ -39,7 +39,8 @@ internal static class Installation
             var account = OperatingSystem.IsWindows() ? SiteAccount.WindowsSid(site.ApplicationPool) : accounts!.For(site.ApplicationPool)!.Identity;
             try
             {
-                if (!Directory.Exists(folder) || Path.GetPathRoot(folder) == folder || InstalledService.HasAccess(folder, account)) continue;
+                if (!Directory.Exists(folder) || Path.GetPathRoot(folder) == folder) continue;
+                if (InstalledService.HasAccess(folder, account)) { InstalledService.KeepOtherSitesOut(folder, account); continue; }
                 InstalledService.GiveAccess(folder, account);
                 Console.WriteLine($"Gave site '{site.Name}' access to {folder}.");
             }

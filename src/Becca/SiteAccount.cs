@@ -13,6 +13,9 @@ public static class SiteAccount
     /// <summary>From the range that Windows keeps for this kind of accounts; IIS has 82. Never change it: folders remember it.</summary>
     public const string WindowsAuthority = "S-1-5-104";
 
+    /// <summary>Linux: holds the accounts of all sites, so that a folder can be closed to them in one go.</summary>
+    public const string LinuxGroup = "modern-iis-sites";
+
     public static string WindowsSid(string name)
     {
         var hash = Hash(name);

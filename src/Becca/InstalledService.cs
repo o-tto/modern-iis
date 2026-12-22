@@ -31,6 +31,15 @@ public static class InstalledService
         else LinuxGiveAccess(folder, account);
     }
 
+    /// <summary>
+    /// Linux makes new folders readable for everybody, so a neighbour that may pass through the folder above could read this one.
+    /// Windows has no such habit in the folders of users.
+    /// </summary>
+    public static void KeepOtherSitesOut(string folder, string account)
+    {
+        if (!OperatingSystem.IsWindows()) Run("setfacl", "-m", $"u:{account}:{(HoldsApp(folder) ? "rwX" : "rX")},g:{SiteAccount.LinuxGroup}:---", "--", folder);
+    }
+
     /// <summary>Apps may write in their own folder, for example a database. Static files only have to be read.</summary>
     private static bool HoldsApp(string folder) => Directory.EnumerateFiles(folder, "*.runtimeconfig.json").Any();
 
@@ -67,12 +76,19 @@ public static class InstalledService
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         const UnixFileMode read = UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
-        var open = (File.GetUnixFileMode(folder) & read) == read && !HoldsApp(folder);
-        return (open || Acl(folder).Contains($"user:{account}:r")) && FoldersAbove(folder).All(f => CanPass(f, account));
+        var acl = Acl(folder);
+        var open = (File.GetUnixFileMode(folder) & read) == read && !HoldsApp(folder) && !acl.Contains($"group:{SiteAccount.LinuxGroup}:");
+        return (open || acl.Contains($"user:{account}:r")) && FoldersAbove(folder).All(f => CanPass(f, account));
     }
 
     [UnsupportedOSPlatform("windows")]
-    private static bool CanPass(string folder, string account) => (File.GetUnixFileMode(folder) & UnixFileMode.OtherExecute) != 0 || Acl(folder).Split('\n').Any(l => l.StartsWith($"user:{account}:", StringComparison.Ordinal) && l.Contains('x'));
+    private static bool CanPass(string folder, string account)
+    {
+        var acl = Acl(folder);
+        return acl.Split('\n').Any(l => l.StartsWith($"user:{account}:", StringComparison.Ordinal) && l.Contains('x'))
+            // The folder of another site, such as an app with this site in its wwwroot, is closed to all sites that are not named.
+            || (File.GetUnixFileMode(folder) & UnixFileMode.OtherExecute) != 0 && !acl.Contains($"group:{SiteAccount.LinuxGroup}:");
+    }
 
     private static string Acl(string path)
     {
@@ -88,6 +104,7 @@ public static class InstalledService
         foreach (var above in FoldersAbove(folder).Where(f => !CanPass(f, account))) Run("setfacl", "-m", $"u:{account}:x", "--", above);
         var rule = $"u:{account}:{(HoldsApp(folder) ? "rwX" : "rX")}";
         Run("setfacl", "-R", "-m", $"{rule},d:{rule}", "--", folder); // "d" also covers the files of a next version
+        KeepOtherSitesOut(folder, account);
     }
 
     private static string Run(string program, params string[] arguments)

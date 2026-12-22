@@ -14,6 +14,8 @@ internal static unsafe class WindowsAccount
     public static int Run(Options options, string account, Action started)
     {
         var parts = account.Split('\\');
+        // LocalSystem has these rights, but they have to be switched on.
+        foreach (var right in new[] { "SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege", "SeBackupPrivilege", "SeRestorePrivilege" }) SwitchOn(right);
         if (!LogonUserExExW(parts[1], parts[0], null, Service, 0, 0, out var token, 0, 0, 0, 0)) throw Problem($"cannot sign in as '{account}'");
         fixed (char* name = parts[1])
         {
@@ -23,6 +25,15 @@ internal static unsafe class WindowsAccount
             try { return Start(options, account, token, started); }
             finally { UnloadUserProfile(token, profile.Profile); }
         }
+    }
+
+    private static void SwitchOn(string right)
+    {
+        const uint adjustAndQuery = 0x28;
+        if (!OpenProcessToken(GetCurrentProcess(), adjustAndQuery, out var token)) throw Problem("cannot open the own account");
+        var change = new RightChange { Count = 1, State = 2 };
+        if (!LookupPrivilegeValueW(null, right, out change.Id) || !AdjustTokenPrivileges(token, false, ref change, 0, 0, 0) || Marshal.GetLastPInvokeError() != 0) throw Problem($"has no {right}");
+        CloseHandle(token);
     }
 
     private static int Start(Options options, string account, nint token, Action started)
@@ -94,6 +105,7 @@ internal static unsafe class WindowsAccount
     }
 
     private struct ProfileInfo { public int Size, Flags; public nint User, Path, DefaultPath, Server, Policy, Profile; }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] private struct RightChange { public int Count; public long Id; public int State; }
     private struct ProcessInfo { public nint Process, Thread; public int Id, ThreadId; }
     private struct StartupInfo
     {
@@ -105,6 +117,10 @@ internal static unsafe class WindowsAccount
     }
 
     [DllImport("advapi32", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool LogonUserExExW(string user, string domain, string? password, int type, int provider, nint groups, out nint token, nint sid, nint profile, nint length, nint quota);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
+    [DllImport("advapi32", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool LookupPrivilegeValueW(string? system, string name, out long id);
+    [DllImport("advapi32", SetLastError = true)] private static extern bool AdjustTokenPrivileges(nint token, bool disableAll, ref RightChange change, int length, nint previous, nint needed);
+    [DllImport("kernel32")] private static extern nint GetCurrentProcess();
     [DllImport("userenv", SetLastError = true)] private static extern bool LoadUserProfileW(nint token, ref ProfileInfo profile);
     [DllImport("userenv", SetLastError = true)] private static extern bool UnloadUserProfile(nint token, nint profile);
     [DllImport("userenv", SetLastError = true)] private static extern bool CreateEnvironmentBlock(out nint block, nint token, bool inherit);

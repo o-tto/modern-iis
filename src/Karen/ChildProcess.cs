@@ -71,7 +71,7 @@ internal sealed class ChildProcess
     {
         List<string> options = ["--name", name, "--parent", Environment.ProcessId.ToString(), "--dir", directory];
         if (account is not null && OperatingSystem.IsWindows()) options.AddRange(["--account", account.Title]);
-        else if (account is not null) options.AddRange(["--uid", account.Uid.ToString(), "--gid", account.Gid.ToString()]);
+        else if (account is not null) options.AddRange(["--uid", account.Uid.ToString(), "--gid", account.Gid.ToString(), .. account.Shared is { } shared ? new[] { "--group", shared.ToString() } : []]);
         if (netBind) options.Add("--net-bind");
         if (ownInput) options.Add("--own-input");
         var start = Redirected(new ProcessStartInfo(Sibling("Hank"), [.. options, "--", program, .. arguments]));

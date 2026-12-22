@@ -44,7 +44,7 @@ The installed server works like IIS with its application pools:
 - **The proxy**, which is the only part that visitors reach, has its own restricted user too. So do builds from GitHub.
 - **The manager** talks to the server inside the computer, never over the network. Only administrators and the person who installed it can use it.
 
-One thing to know: a folder that every user of the computer may read, such as a new folder directly in `C:\`, can also be read by every site. Keep passwords out of such folders, or close them.
+One thing to know: a folder that every user of the computer may read, such as a new folder directly in `C:\`, can on Windows also be read by every site, just as with IIS. Keep passwords out of such folders, or close them.
 
 Not there yet:
 

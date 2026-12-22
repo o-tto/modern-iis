@@ -6,8 +6,9 @@ using ModernIIS.Becca;
 
 namespace ModernIIS.Karen;
 
-/// <param name="Uid">Linux only, like the group.</param>
-internal sealed record Account(string Name, uint Uid = 0, uint Gid = 0)
+/// <param name="Uid">Linux only, like the groups.</param>
+/// <param name="Shared">The group of all sites, for the account of a site.</param>
+internal sealed record Account(string Name, uint Uid = 0, uint Gid = 0, uint? Shared = null)
 {
     /// <summary>What file permissions know the account by.</summary>
     public string Identity => OperatingSystem.IsWindows() ? SiteAccount.WindowsSid(Name) : Name;
@@ -41,7 +42,7 @@ internal sealed class Accounts
             return new Accounts().Separate();
         }
         if (!Environment.IsPrivilegedProcess) return new Accounts();
-        if (FindGid(AdminGroup) is null) Execute("groupadd", "--system", AdminGroup);
+        foreach (var group in new[] { AdminGroup, SiteAccount.LinuxGroup }) if (FindGid(group) is null) Execute("groupadd", "--system", group);
         return new Accounts { AdminGid = FindGid(AdminGroup) }.Separate();
     }
 
@@ -55,7 +56,7 @@ internal sealed class Accounts
     }
 
     /// <summary>The account of one site. Null when Karen has no right to make accounts.</summary>
-    public Account? For(string pool) => !_separate ? null : Ensure(OperatingSystem.IsWindows() ? pool : SiteAccount.LinuxName(pool));
+    public Account? For(string pool) => !_separate ? null : OperatingSystem.IsWindows() ? Ensure(pool) : Ensure(SiteAccount.LinuxName(pool)) with { Shared = FindGid(SiteAccount.LinuxGroup) };
 
     /// <summary>What the manager shows. Does not make the account.</summary>
     public string TitleFor(string pool) => !_separate ? Environment.UserName : new Account(OperatingSystem.IsWindows() ? pool : SiteAccount.LinuxName(pool)).Title;
