@@ -48,6 +48,8 @@ One thing to know: a folder that every user of the computer may read, such as a 
 
 Not there yet:
 
+- Automatic security fixes: .NET is inside Modern IIS, so the updates of Windows or Linux do not renew it. Each fix in .NET needs a new version of Modern IIS, so keep it up to date
+- Limits on what a site may reach in your network
 - A log of all requests, to look back at what happened
 - Limits on memory per site, and on the number of requests per visitor
 - A review of the security by somebody from outside

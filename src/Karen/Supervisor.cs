@@ -11,6 +11,7 @@ internal sealed class Supervisor : IHostedService
     private readonly Locations _locations;
     private readonly ConfigStore _store;
     private readonly SemaphoreSlim _changes = new(1);
+    private readonly Lock _publishing = new();
     private readonly ConcurrentDictionary<string, Pool> _pools = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentBag<Task> _closing = [];
     private readonly ProxyManager _proxy;
@@ -68,12 +69,18 @@ internal sealed class Supervisor : IHostedService
     /// <summary>Sends the current situation to the proxy. Completes when the proxy uses it.</summary>
     public Task PublishAsync(bool untilPortsAreOpen = false)
     {
+        // Looking and sending belong together: otherwise, when two sites change at the same moment, the older picture can arrive last.
+        lock (_publishing) return _proxy.PublishAsync(Routes(), untilPortsAreOpen);
+    }
+
+    private RoutingTable Routes()
+    {
         var config = _store.Current;
         var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority, Traffic: SiteTraffic.Of(site))
             : _pools.TryGetValue(site.ApplicationPool, out var pool)
             ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps, Traffic: SiteTraffic.Of(site))
             : new SiteRoute(site.Id, site.Bindings, RunState.Stopped, 0)).ToList();
-        return _proxy.PublishAsync(new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies), untilPortsAreOpen);
+        return new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies);
     }
 
     // ---- What the GUI sees ----

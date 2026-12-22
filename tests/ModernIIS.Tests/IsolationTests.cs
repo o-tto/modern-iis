@@ -117,6 +117,26 @@ public sealed class SiteTests
         Assert.DoesNotContain((await server.Control.GetStateAsync()).Events, e => e.Level == "Error");
     }
 
+    /// <summary>The proxy once missed that a site had started, when another one started at the same moment.</summary>
+    [Fact]
+    public async Task Sites_that_start_at_the_same_moment_are_all_reachable()
+    {
+        await using var server = await TestServer.StartAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(server.Data, "page")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "index.html"), "hello");
+        var port = TestServer.FreePort();
+        string[] names = [.. Enumerable.Range(1, 8).Select(i => $"site{i}")];
+        foreach (var name in names) await server.Control.AddSiteAsync(new(name, folder, new() { Port = port, Host = name + ".test" }, true));
+        for (var round = 0; round < 6; round++)
+        {
+            await Task.WhenAll(names.Select(n => server.Control.PoolActionAsync(n, "stop")));
+            foreach (var name in names) await server.WaitForPoolAsync(name, RunState.Stopped);
+            await Task.WhenAll(names.Select(n => server.Control.PoolActionAsync(n, "start")));
+            foreach (var name in names) await server.WaitForPoolAsync(name, RunState.Started);
+            foreach (var name in names) Assert.Equal("hello", await server.GetAsync(port, "/", name + ".test").WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+    }
+
     [Fact]
     public async Task Sites_share_a_port_by_host_name_and_stop_separately()
     {
