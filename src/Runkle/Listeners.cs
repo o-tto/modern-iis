@@ -51,6 +51,8 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
 
     private async Task<WebApplication> OpenAsync(string address, int port)
     {
+        if (address == "*" && OperatingSystem.IsWindows()) CheckIPv4(port);
+
         // The empty builder ignores appsettings.json and ASPNETCORE_ variables around this process.
         var builder = WebApplication.CreateEmptyBuilder(new());
         builder.WebHost.UseKestrelCore().ConfigureKestrel(kestrel =>
@@ -71,6 +73,16 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
         catch { await app.DisposeAsync(); throw; }
 
         static void Configure(ListenOptions listen) => listen.Protocols = HttpProtocols.Http1;
+    }
+
+    /// <summary>
+    /// "All addresses" opens one IPv6 socket that also takes IPv4. When another program already has the
+    /// port for IPv4, Windows does not complain but sends the IPv4 visitors to that program.
+    /// </summary>
+    private static void CheckIPv4(int port)
+    {
+        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        probe.Bind(new IPEndPoint(IPAddress.Any, port));
     }
 
     private static async Task CloseAsync(WebApplication app)
