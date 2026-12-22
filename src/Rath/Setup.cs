@@ -30,6 +30,8 @@ internal static class Setup
 
     private const string Yes = "--yes";
     private const int Canceled = 2;
+    /// <summary>Generous, because Windows makes a profile for every new account, one after the other.</summary>
+    private static readonly TimeSpan StartLimit = TimeSpan.FromMinutes(4);
 
     /// <summary>Changes with every build. Null when this is not the packed program, but one from run.cmd or run.sh.</summary>
     private static string? OwnBuild { get; } = Read("payload.id");
@@ -274,7 +276,7 @@ internal static class Setup
             Execute(karen, "--install", user, userData);
             // For build/check.sh, which wants to see the old version come back. Only an administrator gets here.
             if (Environment.GetEnvironmentVariable("MODERNIIS_CHECK_BROKEN") is { Length: > 0 }) { File.AppendAllText(Locations.ForService().ConfigFile, "broken"); throw new SetupException("Broken on purpose."); }
-            Console.WriteLine("Starting the server...");
+            Console.WriteLine(update ? "Starting the server..." : "Starting the server. The first time, this can take a minute or two...");
             await StartServiceAsync();
         }
         catch when (update)
@@ -392,9 +394,9 @@ internal static class Setup
             try
             {
                 if ((await control.GetStateAsync()).Proxy == RunState.Started) return;
-                if (wait.Elapsed > TimeSpan.FromSeconds(60)) throw new SetupException("The server runs, but its proxy does not start.");
+                if (wait.Elapsed > StartLimit) throw new SetupException("The server runs, but its proxy does not start.");
             }
-            catch (ControlException) when (wait.Elapsed < TimeSpan.FromSeconds(60)) { }
+            catch (ControlException) when (wait.Elapsed < StartLimit) { }
             catch (ControlException)
             {
                 var reason = Path.Combine(Locations.ForService().Data, Locations.StartProblem);

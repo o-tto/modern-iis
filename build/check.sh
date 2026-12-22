@@ -42,7 +42,7 @@ cat > "$data/modern-iis.json" <<JSON
   "applicationPools": [{ "name": "check" }, { "name": "shop" }, { "name": "blog" }, { "name": "built" }] }
 JSON
 
-setup() { "$program" --setup install "$user" "$data" --yes; }
+setup() { SECONDS=0; "$program" --setup install "$user" "$data" --yes && echo "(took $SECONDS seconds)"; }
 refuses() { if setup; then echo "This should have been refused: $1"; exit 1; fi; site "refused, and the site kept running: $1"; }
 settings=$installed/modern-iis.json
 
@@ -62,8 +62,8 @@ ask 8025 read no $(path "$installed/logs")
 ask 8025 write no $(path "$installed/modern-iis.json")
 if [ "${OS:-}" = Windows_NT ]; then
   ask 8025 read no $(path "$installed/modern-iis.json")
-  pipe=$(powershell -NoProfile -Command "[IO.Directory]::GetFiles('\\\\.\\pipe\\') | Where-Object { \$_ -like '*ModernIIS.Karen*' } | Select-Object -First 1 | Split-Path -Leaf" | tr -d '\r')
-  [ -n "$pipe" ]; ask 8025 pipe no --data-urlencode "name=$pipe"
+  pipe=ModernIIS.Karen.$(cygpath -w "$installed" | tr -d '\n' | tr a-z A-Z | sha256sum | cut -c1-16 | tr a-z A-Z) # see Locations.At
+  ask 8025 pipe no --data-urlencode "name=$pipe"
   powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'ModernIIS%' or Name='dotnet.exe'\" | ForEach-Object { \$o = Invoke-CimMethod \$_ -MethodName GetOwner; \$_.Name + ' runs as ' + \$o.Domain + '\\' + \$o.User }" | tee owners.txt
   grep -q 'Runkle.exe runs as Modern IIS' owners.txt
 else
