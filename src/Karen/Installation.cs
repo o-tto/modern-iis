@@ -105,6 +105,10 @@ internal static class Installation
         }
     }
 
+    /// <summary>For the folder of a site that came out of a backup.</summary>
+    [UnsupportedOSPlatform("windows")]
+    public static void GiveFolder(string folder, Account account) { Execute("chown", "-hR", $"{account.Uid}:{account.Gid}", folder); Execute("chmod", "-R", "u=rwX,go=", folder); }
+
     private static void Execute(string program, params string[] arguments)
     {
         using var process = Process.Start(program, arguments);

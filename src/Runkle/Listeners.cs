@@ -30,6 +30,8 @@ public sealed class Listeners(RequestDelegate handler, Certificates certificates
 
         if (table.Status is { } status && wanted.All(w => w.Item2 != status.Port)) wanted.Add(("*", status.Port, false));
 
+        foreach (var port in table.Shared.Keys) wanted.Add(("127.0.0.1", port, false));
+
         var closing = _open.Where(l => !wanted.Contains(l.Key)).ToList();
         foreach (var listener in closing) _open.Remove(listener.Key);
         await Task.WhenAll(closing.Select(l => CloseAsync(l.Value)));

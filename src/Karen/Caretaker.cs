@@ -14,6 +14,8 @@ internal sealed class Caretaker(Supervisor supervisor)
         public DateTimeOffset LastVisit = DateTimeOffset.Now, LastCheck, Since;
         public int Pid, Wrong, TooMuch;
         public DateOnly Recycled;
+        public readonly Queue<LoadPoint> Load = new();
+        public (int Pid, TimeSpan Used, DateTimeOffset Time)? Measured;
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Notes> _notes = new(StringComparer.OrdinalIgnoreCase);
@@ -21,6 +23,26 @@ internal sealed class Caretaker(Supervisor supervisor)
 
     public void Visited(string pool) => Of(pool).LastVisit = DateTimeOffset.Now;
     public void Forget(string pool) => _notes.TryRemove(pool, out _);
+    public LoadPoint[] Load(string pool) { var notes = Of(pool); lock (notes.Load) return [.. notes.Load]; }
+
+    /// <summary>The last hour, one point every five seconds.</summary>
+    private static void Measure(Notes notes, PoolState state)
+    {
+        double part = 0;
+        var before = notes.Measured;
+        notes.Measured = null;
+        if (state.Pid is { } pid)
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                var (used, now) = (process.TotalProcessorTime, DateTimeOffset.Now);
+                if (before is { } b && b.Pid == pid) part = Math.Clamp((used - b.Used) / (now - b.Time) / Environment.ProcessorCount * 100, 0, 100);
+                notes.Measured = (pid, used, now);
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        lock (notes.Load) { notes.Load.Enqueue(new(DateTimeOffset.Now, Math.Round(part, 1), state.MemoryBytes)); if (notes.Load.Count > 720) notes.Load.Dequeue(); }
+    }
+
     private Notes Of(string pool) => _notes.GetOrAdd(pool, _ => new());
 
     public async Task RunAsync(Func<IEnumerable<Pool>> pools, CancellationToken stop)
@@ -39,6 +61,7 @@ internal sealed class Caretaker(Supervisor supervisor)
     private async Task CheckAsync(Pool pool, TimeOnly before, TimeOnly now, CancellationToken stop)
     {
         var state = pool.Describe();
+        Measure(Of(pool.Config.Name), state);
         if (state.State != RunState.Started || state.Pid is not { } pid) return;
         var (config, notes, source) = (pool.Config, Of(pool.Config.Name), $"Hank ({pool.Config.Name})");
         if (notes.Pid != pid) { (notes.Pid, notes.Wrong, notes.TooMuch, notes.LastCheck, notes.Since) = (pid, 0, 0, DateTimeOffset.Now, DateTimeOffset.Now); return; }

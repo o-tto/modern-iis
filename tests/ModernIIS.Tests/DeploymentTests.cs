@@ -168,4 +168,44 @@ public sealed class DeploymentTests : IDisposable
         await server.Control.SetGitHubTokenAsync("");
         Assert.False((await server.Control.GetStateAsync()).HasGitHubToken);
     }
+
+    [Fact]
+    public async Task A_site_updates_itself_and_changes_places_with_its_test_version()
+    {
+        Commit("First", ("index.html", "one"));
+        await using var server = await TestServer.StartAsync(new Dictionary<string, string> { ["MODERNIIS_LOOK_SECONDS"] = "1" });
+        var (port, testPort) = (TestServer.FreePort(), TestServer.FreePort());
+        var id = (await server.Control.AddSiteAsync(new("Auto", "", new() { Port = port }, StartImmediately: true, Deployment: new() { Repository = _repository, Branch = "main", AutoUpdate = true }))).SiteId;
+        await FinishedAsync(server, id);
+        Assert.Equal("one", await server.GetAsync(port, "/"));
+        Commit("Second", ("index.html", "two"));
+        await server.UntilAsync(async () => await server.GetAsync(port, "/") == "two");
+        await FinishedAsync(server, id);
+
+        Git("checkout", "--quiet", "-b", "next");
+        Commit("Third", ("index.html", "three"));
+        var test = (await server.Control.CopySiteAsync(id, new("Auto test", new() { Port = testPort }, Branch: "next", IsTest: true))).SiteId;
+        await FinishedAsync(server, test);
+        Assert.Equal(("two", "three"), (await server.GetAsync(port, "/"), await server.GetAsync(testPort, "/")));
+        await server.Control.SwapTestAsync(test);
+        await server.UntilAsync(async () => await server.GetAsync(port, "/") == "three" && await server.GetAsync(testPort, "/") == "two");
+        await FinishedAsync(server, id);
+        await FinishedAsync(server, test);
+    }
+
+    [Fact]
+    public async Task A_node_server_comes_from_a_repository()
+    {
+        Commit("Node", ("package.json", """{ "name": "tiny", "scripts": { "start": "node web.js" }, "engines": { "node": ">=18" } }"""), ("web.js", "require('http').createServer((q, r) => r.end('from node')).listen(process.env.PORT, '127.0.0.1')"));
+        await using var server = await TestServer.StartAsync();
+        var port = TestServer.FreePort();
+        var id = (await server.Control.AddSiteAsync(new("Tiny", "", new() { Port = port }, StartImmediately: true, Deployment: new() { Repository = _repository }))).SiteId;
+        Assert.Null((await FinishedAsync(server, id)).Problem);
+        Assert.Equal("from node", await server.GetAsync(port, "/"));
+
+        Commit("Too new", ("package.json", """{ "name": "tiny", "scripts": { "start": "node web.js" }, "engines": { "node": ">=99" } }"""));
+        await server.Control.DeployAsync(id);
+        Assert.Contains("needs Node.js >=99", (await FinishedAsync(server, id)).Problem);
+        Assert.Equal("from node", await server.GetAsync(port, "/"));
+    }
 }

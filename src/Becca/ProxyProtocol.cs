@@ -36,6 +36,8 @@ public sealed record RoutingTable(long Version, IReadOnlyList<SiteRoute> Sites, 
     /// <summary>Signs the cookies of visitors who are signed in, so that a restart does not sign them out.</summary>
     public string CookieKey { get; init; } = "";
     public StatusPage? Status { get; init; }
+    /// <summary>Port on this machine and site. Visitors come in there from the internet, through a service that shares the site.</summary>
+    public IReadOnlyDictionary<int, int> Shared { get; init; } = new Dictionary<int, int>();
 }
 
 /// <param name="Path">Hard to guess, because everybody who knows it can see the page.</param>

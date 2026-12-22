@@ -66,6 +66,27 @@ internal sealed class Pool
         return swap.Result.Task;
     }
 
+    /// <summary>Runs a command in the folder of the site, with its user and its variables. Returns the problem, or null.</summary>
+    public async Task<string?> RunCommandAsync(string text, CancellationToken stop)
+    {
+        var parts = AppLocator.Split(text);
+        if (parts.Count == 0) return "The command is empty.";
+        var program = AppLocator.FindProgram(parts[0], Site.PhysicalPath);
+        if (program is null) return $"The program '{parts[0]}' was not found in the folder of the site or on this machine.";
+        var environment = BuildEnvironment(new("", [], new Dictionary<string, string>(), Dotnet.FindRoot() ?? ""), 0);
+        foreach (var name in new[] { "URLS", "ASPNETCORE_URLS", "PORT" }) environment.Remove(name);
+        var process = ChildProcess.StartApp(Config.Name + " task", Site.PhysicalPath, new(program, parts[1..], new Dictionary<string, string>(), ""), environment, _supervisor.Accounts.Of(Config));
+        string? last = null;
+        var reading = process.Capture((isError, line) => { Output.Add(isError, line); if (line.Trim() != "") last = line.Trim(); });
+        using (stop.Register(process.Kill))
+        {
+            var code = await process.Exited;
+            await Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None));
+            stop.ThrowIfCancellationRequested();
+            return code == 0 ? null : $"The command stopped with exit code {code}. {last}";
+        }
+    }
+
     public Task CloseAsync() { _commands.Writer.TryComplete(); return Completed; }
 
     public PoolState Describe()
@@ -340,7 +361,7 @@ internal sealed class Pool
         return environment;
     }
 
-    private static int FreePort()
+    public static int FreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

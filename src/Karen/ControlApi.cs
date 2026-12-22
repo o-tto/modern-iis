@@ -60,7 +60,7 @@ internal static class ControlApi
         app.Use(async (context, next) =>
         {
             try { await next(context); }
-            catch (Exception e) when (e is ConfigException or BadHttpRequestException or JsonException or IOException or UnauthorizedAccessException)
+            catch (Exception e) when (!context.Response.HasStarted && e is ConfigException or BadHttpRequestException or JsonException or IOException or UnauthorizedAccessException)
             {
                 context.Response.StatusCode = 400;
                 await context.Response.WriteAsJsonAsync(new ApiError(e.Message));
@@ -84,6 +84,29 @@ internal static class ControlApi
         app.MapGet("/sites/{id:int}/requests", (int id) => supervisor.Requests(id));
         app.MapGet("/sites/{id:int}/pages", (int id) => supervisor.Pages(id));
         app.MapGet("/pools/{name}/errors", (string name) => supervisor.Errors(name));
+        app.MapGet("/pools/{name}/load", (string name) => supervisor.Load(name));
+        app.MapPost("/sites/{id:int}/copy", (int id, SiteCopy copy) => supervisor.CopySiteAsync(id, copy));
+        app.MapPost("/sites/{id:int}/swap", (int id) => supervisor.SwapTestAsync(id));
+        app.MapGet("/sites/{id:int}/check", (int id) => supervisor.CheckSiteAsync(id));
+        app.MapGet("/sites/{id:int}/security", (int id) => supervisor.CheckSecurityAsync(id));
+        app.MapPost("/check", (NewSite site) => supervisor.CheckNewAsync(site));
+        app.MapPost("/sites/{id:int}/firewall", (int id) => supervisor.OpenFirewallAsync(id));
+        app.MapPost("/sites/{id:int}/share", (int id) => supervisor.Share(id));
+        app.MapDelete("/sites/{id:int}/share", (int id) => supervisor.StopSharing(id));
+        app.MapPut("/settings", (ServerSettings settings) => supervisor.UpdateSettingsAsync(settings));
+        app.MapPut("/tasks", (TaskConfig[] tasks) => supervisor.UpdateTasksAsync(tasks));
+        app.MapPost("/tasks/{name}/run", (string name) => supervisor.RunTask(name));
+        app.MapPost("/notifications/test", supervisor.TestNotificationAsync);
+        app.MapPost("/backup", async (HttpContext context, SecretValue password) =>
+        {
+            context.Response.ContentType = "application/octet-stream";
+            await supervisor.BackupAsync(password.Value, context.Response.Body, context.RequestAborted);
+        });
+        app.MapPost("/backup/restore", async (HttpContext context) =>
+        {
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = null;
+            await supervisor.RestoreBackupAsync(Uri.UnescapeDataString(context.Request.Headers["ModernIIS-Password"].ToString()), context.Request.Body, context.RequestAborted);
+        });
         app.MapPut("/secrets/{name}", (string name, SecretValue secret) => supervisor.SetSecretAsync(name, secret.Value));
         app.MapPut("/github-token", (GitHubToken token) => supervisor.SetGitHubToken(token.Token));
         app.MapPut("/trusted-proxies", (string[] addresses) => supervisor.UpdateTrustedProxiesAsync(addresses));

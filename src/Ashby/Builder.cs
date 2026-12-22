@@ -20,6 +20,8 @@ internal static class Builder
         if (projects.Count > 1) throw new StepException($"The repository holds {projects.Count} web projects: {string.Join(", ", projects.Select(p => Path.GetRelativePath(source, p)))}. Choose one in Deployment Settings.");
         if (projects.Count == 1) { await PublishAsync(projects[0], release); return; }
         if (HasBuildScript(chosen)) { await BuildFrontEndAsync(chosen, release); return; }
+        if (NodeStart(chosen)) { await PrepareNodeAsync(chosen, release); return; }
+        if (new[] { "requirements.txt", "app.py", "main.py" }.Any(f => File.Exists(Path.Combine(chosen, f)))) { await PreparePythonAsync(chosen, release); return; }
         if (File.Exists(Path.Combine(chosen, "index.html")))
         {
             Console.WriteLine("No build is needed: the repository holds plain web pages.");
@@ -57,6 +59,39 @@ internal static class Builder
         throw new StepException("The build worked, but its result is not a web app.");
     }
 
+    /// <summary>A server that is started with "npm start", and not a front end.</summary>
+    private static bool NodeStart(string folder)
+    {
+        var file = Path.Combine(folder, "package.json");
+        if (!File.Exists(file)) return false;
+        using var package = JsonDocument.Parse(File.ReadAllText(file));
+        return File.Exists(Path.Combine(folder, "server.js")) || package.RootElement.TryGetProperty("scripts", out var scripts) && scripts.TryGetProperty("start", out var start) && start.GetString()?.StartsWith("node ", StringComparison.Ordinal) == true;
+    }
+
+    private static string Npm => OperatingSystem.IsWindows() ? Tool.Find("npm.cmd") : "npm";
+
+    private static async Task InstallPackagesAsync(string folder, params string[] more)
+    {
+        await NodeVersion.CheckAsync(folder, Path.Combine(folder, "package.json"));
+        await Tool.RunAsync(folder, Npm, [File.Exists(Path.Combine(folder, "package-lock.json")) ? "ci" : "install", "--no-audit", "--no-fund", .. more]);
+        foreach (var tool in new[] { "vite", "next", "@angular/cli", "astro" }) await NodeVersion.CheckAsync(folder, Path.Combine(folder, "node_modules", tool, "package.json"));
+    }
+
+    private static async Task PrepareNodeAsync(string folder, string release)
+    {
+        await InstallPackagesAsync(folder, "--omit=dev");
+        Copy(folder, release);
+        Console.WriteLine("ASHBY-TYPE node");
+    }
+
+    private static async Task PreparePythonAsync(string folder, string release)
+    {
+        if (File.Exists(Path.Combine(folder, "requirements.txt")))
+            await Tool.RunAsync(folder, OperatingSystem.IsWindows() ? Tool.Find("python.exe") : "python3", "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--target", Path.Combine(folder, "python_packages"), "-r", "requirements.txt");
+        Copy(folder, release);
+        Console.WriteLine("ASHBY-TYPE python");
+    }
+
     private static bool HasBuildScript(string folder)
     {
         var file = Path.Combine(folder, "package.json");
@@ -67,13 +102,19 @@ internal static class Builder
 
     private static async Task BuildFrontEndAsync(string folder, string release)
     {
-        var npm = OperatingSystem.IsWindows() ? Tool.Find("npm.cmd") : "npm";
-        await Tool.RunAsync(folder, npm, File.Exists(Path.Combine(folder, "package-lock.json")) ? "ci" : "install", "--no-audit", "--no-fund");
-        await Tool.RunAsync(folder, npm, "run", "build");
+        await InstallPackagesAsync(folder);
+        await Tool.RunAsync(folder, Npm, "run", "build");
         string[] usual = ["dist", "build", "out", "public"];
         var result = usual.Select(u => Path.Combine(folder, u)).Where(Directory.Exists)
             .Select(d => Directory.EnumerateFiles(d, "index.html", Everywhere).MinBy(f => f.Length)).FirstOrDefault(f => f is not null) // Angular uses dist/name/browser
-            ?? throw new StepException("The build worked, but there is no index.html in dist, build or out. If this is a Node.js server, it cannot run here.");
+            ;
+        if (result is null)
+        {
+            if (!NodeStart(folder)) throw new StepException("The build worked, but there is no index.html in dist, build or out, and package.json has no start script with node.");
+            Copy(folder, release);
+            Console.WriteLine("ASHBY-TYPE node");
+            return;
+        }
         Copy(Path.GetDirectoryName(result)!, release);
         Console.WriteLine("ASHBY-TYPE spa");
     }

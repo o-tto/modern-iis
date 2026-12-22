@@ -73,7 +73,16 @@ internal static class AppLocator
         catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? Search(string name, string[] more)
+    /// <summary>From the folder of the site, from a full path or from the places where programs are installed.</summary>
+    public static string? FindProgram(string name, string folder)
+    {
+        string[] endings = OperatingSystem.IsWindows() && !Path.HasExtension(name) ? [".exe"] : [""];
+        if (Path.IsPathFullyQualified(name) || name.Contains('/') || name.Contains('\\')) return endings.Select(e => Path.GetFullPath(Path.Combine(folder, name + e))).FirstOrDefault(File.Exists);
+        return endings.Select(e => Path.Combine(folder, name + e)).FirstOrDefault(File.Exists) ?? (name is "dotnet" or "dotnet.exe" && Dotnet.FindRoot() is { } root ? Dotnet.Executable(root) : null)
+            ?? Search(Path.GetFileNameWithoutExtension(name), [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs")]);
+    }
+
+    public static string? Search(string name, string[] more)
     {
         var file = name + (OperatingSystem.IsWindows() ? ".exe" : "");
         // The shop of Windows puts a python.exe there that only opens the shop.

@@ -19,6 +19,7 @@ internal static class Program
             switch (args)
             {
                 case ["fetch", var repository, var branch, var source]: await Git.FetchAsync(repository, branch, source); return 0;
+                case ["newest", var repository, var branch]: await Git.NewestAsync(repository, branch); return 0;
                 case ["build", var source, var project, var release]: await Builder.BuildAsync(source, project, release); return 0;
                 case ["install", var release, var site, var manifest]: Installer.Install(release, site, manifest); return 0;
                 default: throw new StepException("Ashby is started by Karen and is not meant to be run by hand.");
@@ -87,6 +88,13 @@ internal static class Tool
 
 internal static class Git
 {
+    public static async Task NewestAsync(string repository, string branch)
+    {
+        var reference = branch == "" ? "HEAD" : "refs/heads/" + branch;
+        var line = (await Tool.ReadAsync(Environment.CurrentDirectory, "git", "ls-remote", repository, reference)).Split('\n').Select(l => l.Trim().Split('\t')).FirstOrDefault(l => l.Length == 2 && l[1] == reference);
+        Console.WriteLine("ASHBY-NEWEST " + (line?[0] ?? throw new StepException($"The repository has no branch '{branch}'.")));
+    }
+
     public static async Task FetchAsync(string repository, string branch, string source)
     {
         Directory.CreateDirectory(source);

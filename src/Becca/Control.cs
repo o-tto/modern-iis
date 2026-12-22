@@ -12,6 +12,14 @@ public sealed record ServerState(
     IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<string> TrustedProxies, bool HasGitHubToken, IReadOnlyList<ServerEvent> Events)
 {
     public IReadOnlyList<string> Secrets { get; init; } = [];
+    public IReadOnlyList<TaskState> Tasks { get; init; } = [];
+    public ServerSettings Settings { get; init; } = new(new(), new(), new(), new());
+    public DnsState Dns { get; init; } = new(null, null, null);
+    public IReadOnlyList<ShareState> Shares { get; init; } = [];
+    /// <summary>Hard to guess. Empty when the status page is off.</summary>
+    public string StatusPath { get; init; } = "";
+    /// <summary>Whether the server has the rights of the machine, and not those of a user.</summary>
+    public bool IsInstalled { get; init; }
 }
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
@@ -43,6 +51,19 @@ public sealed record ServerEvent(DateTimeOffset Time, string Level, string Sourc
 public sealed record PageStatistics(string Path, long Requests, long Errors, double Average, double Slowest);
 /// <summary>An error of an app, and how often it came back since the server started.</summary>
 public sealed record ErrorGroup(string Text, long Count, DateTimeOffset First, DateTimeOffset Last);
+/// <param name="Cpu">Of the whole computer, in percent.</param>
+public sealed record LoadPoint(DateTimeOffset Time, double Cpu, long Memory);
+public enum CheckLevel { Good, Warning, Problem }
+/// <param name="Help">An article that explains it, or empty.</param>
+public sealed record CheckItem(CheckLevel Level, string Title, string Text, string Help = "");
+public sealed record TaskState(TaskConfig Config, DateTimeOffset? LastRun, string? Result, bool Failed, bool IsBusy);
+public sealed record DnsState(string? Address, DateTimeOffset? Updated, string? Problem);
+/// <param name="Address">Null until the service has given one.</param>
+public sealed record ShareState(int SiteId, string? Address, DateTimeOffset Until, string? Problem);
+public sealed record ServerSettings(NotificationConfig Notifications, DynamicDnsConfig DynamicDns, StatusPageConfig StatusPage, ProviderConfig SignInProviders);
+/// <param name="Folder">For a site that is not built from a repository. The caller copies the files.</param>
+/// <param name="IsTest">Belongs to the original, and can be put in its place.</param>
+public sealed record SiteCopy(string Name, BindingConfig Binding, string Folder = "", string Branch = "", bool IsTest = false);
 public sealed record SecretValue(string Value);
 public sealed record OutputLine(DateTimeOffset Time, bool IsError, string Text);
 /// <param name="Type">Null looks at the folder to find out.</param>
@@ -84,7 +105,7 @@ public sealed class ControlClient : IDisposable
                 catch { socket.Dispose(); throw; }
             },
         })
-        { BaseAddress = new Uri("http://karen/"), Timeout = TimeSpan.FromSeconds(15) };
+        { BaseAddress = new Uri("http://karen/"), Timeout = System.Threading.Timeout.InfiniteTimeSpan }; // every call has its own
         _http.DefaultRequestHeaders.Add(VersionHeader, Release.Own.ToString());
     }
 
@@ -126,6 +147,50 @@ public sealed class ControlClient : IDisposable
     /// <summary>An empty value removes the secret. It can never be read back.</summary>
     public Task SetSecretAsync(string name, string value) => Send<object>(HttpMethod.Put, $"secrets/{name}", new SecretValue(value));
 
+    public Task<LoadPoint[]> GetLoadAsync(string pool) => Send<LoadPoint[]>(HttpMethod.Get, $"pools/{Uri.EscapeDataString(pool)}/load");
+    public Task<SaveResult> CopySiteAsync(int site, SiteCopy copy) => Send<SaveResult>(HttpMethod.Post, $"sites/{site}/copy", copy);
+    /// <param name="site">The test version.</param>
+    public Task SwapTestAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/swap");
+    public Task<CheckItem[]> CheckSiteAsync(int site) => Send<CheckItem[]>(HttpMethod.Get, $"sites/{site}/check", limit: Slow);
+    public Task<CheckItem[]> CheckSecurityAsync(int site) => Send<CheckItem[]>(HttpMethod.Get, $"sites/{site}/security", limit: Slow);
+    public Task<CheckItem[]> CheckNewAsync(NewSite site) => Send<CheckItem[]>(HttpMethod.Post, "check", site, Slow);
+    public Task OpenFirewallAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/firewall", limit: Slow);
+    public Task ShareAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/share");
+    public Task StopSharingAsync(int site) => Send<object>(HttpMethod.Delete, $"sites/{site}/share");
+    public Task UpdateSettingsAsync(ServerSettings settings) => Send<object>(HttpMethod.Put, "settings", settings);
+    public Task UpdateTasksAsync(IReadOnlyList<TaskConfig> tasks) => Send<object>(HttpMethod.Put, "tasks", tasks);
+    public Task RunTaskAsync(string task) => Send<object>(HttpMethod.Post, $"tasks/{Uri.EscapeDataString(task)}/run");
+    public Task TestNotificationAsync() => Send<object>(HttpMethod.Post, "notifications/test", limit: TimeSpan.FromSeconds(60));
+
+    private static readonly TimeSpan Slow = TimeSpan.FromSeconds(45), Copying = TimeSpan.FromHours(3);
+    private const string PasswordHeader = "ModernIIS-Password";
+
+    /// <summary>Writes everything of the server to one encrypted file.</summary>
+    public async Task BackupAsync(string password, Stream to)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "backup") { Content = JsonContent.Create(new SecretValue(password), options: ConfigStore.Json) };
+        await TransferAsync(request, async (answer, stop) => { await using var from = await answer.Content.ReadAsStreamAsync(stop); await from.CopyToAsync(to, stop); });
+    }
+
+    public Task RestoreBackupAsync(string password, Stream from)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "backup/restore") { Content = new StreamContent(from) };
+        request.Headers.Add(PasswordHeader, Uri.EscapeDataString(password));
+        return TransferAsync(request, (_, _) => Task.CompletedTask);
+    }
+
+    private async Task TransferAsync(HttpRequestMessage request, Func<HttpResponseMessage, CancellationToken, Task> use)
+    {
+        using var limit = new CancellationTokenSource(Copying);
+        try
+        {
+            using var answer = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            if (!answer.IsSuccessStatusCode) throw await ProblemAsync(answer);
+            await use(answer, limit.Token);
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException) { throw new ControlException("The copy was not completed: " + e.Message, e); }
+    }
+
     /// <param name="site">0 for the whole server.</param>
     public Task<Statistics> GetStatisticsAsync(int site, StatisticsPeriod period) => Send<Statistics>(HttpMethod.Get, $"statistics/{site}/{period}");
     public Task UpdateTrustedProxiesAsync(IReadOnlyList<string> addresses) => Send<object>(HttpMethod.Put, "trusted-proxies", addresses);
@@ -140,20 +205,15 @@ public sealed class ControlClient : IDisposable
         catch (TimeoutException e) { throw new ControlException("The server is still busy stopping its sites.", e); }
     }
 
-    private async Task<T> Send<T>(HttpMethod method, string path, object? body = null)
+    private async Task<T> Send<T>(HttpMethod method, string path, object? body = null, TimeSpan? limit = null)
     {
         try
         {
             using var request = new HttpRequestMessage(method, path);
             if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: ConfigStore.Json);
-            using var response = await _http.SendAsync(request);
-            if (!response.IsSuccessStatusCode)
-            {
-                var text = await response.Content.ReadAsStringAsync();
-                string? message = null;
-                try { message = System.Text.Json.JsonSerializer.Deserialize<ApiError>(text, ConfigStore.Json)?.Error; } catch (System.Text.Json.JsonException) { }
-                throw new ControlException(message ?? $"The server answered with status {(int)response.StatusCode}.");
-            }
+            using var stop = new CancellationTokenSource(limit ?? TimeSpan.FromSeconds(15));
+            using var response = await _http.SendAsync(request, stop.Token);
+            if (!response.IsSuccessStatusCode) throw await ProblemAsync(response);
             if (typeof(T) == typeof(object)) return default!;
             return await response.Content.ReadFromJsonAsync<T>(ConfigStore.Json) ?? throw new ControlException("The server sent an empty answer.");
         }
@@ -161,6 +221,14 @@ public sealed class ControlClient : IDisposable
         {
             throw new ControlException("Cannot connect to the Modern IIS server. Check that it is running and that you are allowed to manage it.", e);
         }
+    }
+
+    private static async Task<ControlException> ProblemAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        string? message = null;
+        try { message = System.Text.Json.JsonSerializer.Deserialize<ApiError>(text, ConfigStore.Json)?.Error; } catch (System.Text.Json.JsonException) { }
+        return new(message ?? $"The server answered with status {(int)response.StatusCode}.");
     }
 
     public void Dispose() => _http.Dispose();

@@ -12,13 +12,17 @@ internal sealed class Secrets
     private static readonly string[] Changeable = [Mail, Dns, Google, Microsoft, GitHub];
     private readonly Lock _lock = new();
     private readonly string _file;
-    private readonly Dictionary<string, string> _all;
+    private Dictionary<string, string> _all;
 
     public Secrets(string file)
     {
         _file = file;
-        _all = File.Exists(file) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file)) ?? [] : [];
+        _all = Read();
     }
+
+    /// <summary>After a backup was restored.</summary>
+    public void Reload() { lock (_lock) _all = Read(); }
+    private Dictionary<string, string> Read() => File.Exists(_file) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_file)) ?? [] : [];
 
     public string this[string name] { get { lock (_lock) return _all.GetValueOrDefault(name, ""); } }
     public string CookieKey => Own(Cookies, 32);

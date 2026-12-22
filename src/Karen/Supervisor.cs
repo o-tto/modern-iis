@@ -6,7 +6,7 @@ using ModernIIS.Becca;
 namespace ModernIIS.Karen;
 
 /// <summary>Holds the configuration, the pools, the certificates and the proxy together.</summary>
-internal sealed class Supervisor : IHostedService
+internal sealed partial class Supervisor : IHostedService
 {
     private readonly Locations _locations;
     private readonly ConfigStore _store;
@@ -34,6 +34,12 @@ internal sealed class Supervisor : IHostedService
         _requests = new(locations.Logs, id => store.Current.Sites.FirstOrDefault(s => s.Id == id)?.Name);
         _caretaker = new(this);
         _secrets = new(locations.Secrets);
+        _notifier = new(events, () => store.Current.Notifications, _secrets, _outside);
+        events.Added += _notifier.Hear;
+        _dns = new(events, () => store.Current.DynamicDns, _secrets, _outside);
+        _tasks = new(this, () => store.Current, name => _pools.GetValueOrDefault(name), _caretaker.Visited);
+        _sharing = new(events, accounts, () => _ = PublishAsync());
+        _checker = new(this, PublicAddressAsync);
         _certificates = new(new CertificateFiles(locations.Certificates), events, () => PublishAsync(untilPortsAreOpen: true),
             () => _proxy.FailedPorts.GetValueOrDefault(store.Current.LetsEncrypt.HttpPort));
     }
@@ -50,6 +56,7 @@ internal sealed class Supervisor : IHostedService
         _proxy.Start();
         _certificates.Start();
         _saving = SaveTrafficAsync();
+        _chores = RunChoresAsync(_stopping.Token);
         _caring = _caretaker.RunAsync(() => _pools.Values, _stopping.Token);
         return Task.CompletedTask;
     }
@@ -66,11 +73,12 @@ internal sealed class Supervisor : IHostedService
     public async Task StopAsync(CancellationToken token)
     {
         Events.Info("Karen", "Stopping.");
+        _sharing.StopAll();
         await _deployer.StopAsync();
         await _certificates.StopAsync();
         await _proxy.StopAsync(); // before the apps, so that no visitor reaches an app that is going away
         _stopping.Cancel();
-        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing).Append(_saving).Append(_caring));
+        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing).Append(_saving).Append(_caring).Append(_chores));
         _requests.Dispose();
         Events.Info("Karen", "Stopped.");
     }
@@ -98,14 +106,18 @@ internal sealed class Supervisor : IHostedService
             : _pools.TryGetValue(site.ApplicationPool, out var pool)
             ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps, Traffic: TrafficOf(site), IsStatic: site.Type == SiteType.Static)
             : new SiteRoute(site.Id, site.Bindings, RunState.Stopped, 0)).ToList();
-        return new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies) { Providers = config.SignInProviders, ProviderSecrets = _secrets.Providers, CookieKey = _secrets.CookieKey };
+        return new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies) { Providers = config.SignInProviders, ProviderSecrets = _secrets.Providers, CookieKey = _secrets.CookieKey, Status = StatusPageNow(config), Shared = _sharing.Ports };
     }
 
     private SiteTraffic TrafficOf(SiteConfig site)
     {
         var pages = new Dictionary<int, string>();
         foreach (var (status, file) in site.ErrorPages)
-            try { if (new FileInfo(file) is { Exists: true, Length: < 256 * 1024 }) pages[status] = File.ReadAllText(file); }
+            try
+            {
+                // Only a real page: a site that was broken into could otherwise put a link to a private file here, and everybody would see that file.
+                if (new FileInfo(file) is { Exists: true, Length: < 256 * 1024, LinkTarget: null } && File.ReadAllText(file) is var text && text.TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith('<')) pages[status] = text;
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // visitors then get the ordinary page
         return SiteTraffic.Of(site) with { ErrorPages = pages };
     }
@@ -119,7 +131,11 @@ internal sealed class Supervisor : IHostedService
             Environment.MachineName, typeof(Supervisor).Assembly.GetName().Version!.ToString(3), _proxy.State, _proxy.Pid,
             [.. config.Sites.Select(s => new SiteState(s, s.AutoStart ? RunState.Started : RunState.Stopped, ProblemOf(s), s.Deployment is { } d ? _deployer.Describe(d.Folder) : null))],
             [.. config.Sites.Select(s => _pools.GetValueOrDefault(s.ApplicationPool)?.Describe()).OfType<PoolState>()],
-            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent()) { Secrets = _secrets.Known };
+            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent()) 
+        {
+            Secrets = _secrets.Known, Tasks = [.. config.Tasks.Select(_tasks.Describe)], Settings = new(config.Notifications, config.DynamicDns, config.StatusPage, config.SignInProviders),
+            Dns = _dns.State, Shares = _sharing.Describe(), StatusPath = config.StatusPage.On ? "/" + _secrets.StatusKey : "", IsInstalled = Environment.IsPrivilegedProcess,
+        };
     }
 
     private string? ProblemOf(SiteConfig site)
@@ -128,7 +144,7 @@ internal sealed class Supervisor : IHostedService
         if (site.Bindings.Select(b => _proxy.FailedPorts.GetValueOrDefault(b.Port)).FirstOrDefault(p => p is not null) is { } port) return port;
         if (site.Deployment is { } deployment && !IsInstalled(site))
             return _deployer.Describe(deployment.Folder) is { Step: null } idle ? "Nothing is installed yet. " + (idle.Problem ?? "Choose Update from Repository.") : null;
-        var down = site.PathRules.Select(r => r.ForwardTo).Concat(site.Type == SiteType.Proxy ? site.Forwarding.MoreServers.Prepend(site.ForwardTo) : []).Select(s => s.TrimEnd('/')).Where(_proxy.Down.ContainsKey).ToList();
+        var down = site.PathRules.Where(r => r.SiteId is null).Select(r => r.ForwardTo).Concat(site.Type == SiteType.Proxy ? site.Forwarding.MoreServers.Prepend(site.ForwardTo) : []).Select(s => s.TrimEnd('/')).Where(_proxy.Down.ContainsKey).ToList();
         if (down.Count > 0) return $"{string.Join(" and ", down)} does not answer: {_proxy.Down.GetValueOrDefault(down[0])}";
         if (site.Type != SiteType.Proxy) switch (_pools.GetValueOrDefault(site.ApplicationPool)?.State)
         {
@@ -142,6 +158,7 @@ internal sealed class Supervisor : IHostedService
     private static bool IsInstalled(SiteConfig site) => site.Deployment is null || Directory.Exists(site.PhysicalPath);
     public Statistics Statistics(int site, StatisticsPeriod period) => _traffic.Describe(site, period, DateTimeOffset.Now);
     public OutputLine[] Output(string pool) => FindPool(pool).Output.Recent();
+    public LoadPoint[] Load(string pool) => _caretaker.Load(FindPool(pool).Config.Name);
     public ErrorGroup[] Errors(string pool) => FindPool(pool).Errors.List();
     public RequestEntry[] Requests(int site) => _requests.Latest(FindSite(site).Id);
     public PageStatistics[] Pages(int site) => _requests.Pages(FindSite(site).Id);
@@ -241,9 +258,7 @@ internal sealed class Supervisor : IHostedService
         };
         if (request.Deployment is { } deployment)
         {
-            // Never a folder that exists: it can hold the data of a site that was removed.
-            var folder = request.Name;
-            for (var i = 2; Directory.Exists(_locations.Site(folder)) || Directory.Exists(_locations.Deployments(folder)) || config.Sites.Any(s => folder.Equals(s.Deployment?.Folder, StringComparison.OrdinalIgnoreCase)); i++) folder = $"{request.Name} {i}";
+            var folder = FreeFolder(request.Name, config);
             site = site with { Type = SiteType.App, PhysicalPath = Path.Combine(_locations.Site(folder), "www"), Deployment = Clean(deployment) with { Folder = folder } };
         }
         var pool = new PoolConfig { Name = poolName, AutoStart = request.StartImmediately };
@@ -264,7 +279,7 @@ internal sealed class Supervisor : IHostedService
     {
         var old = FindSite(id);
         // The pool belongs to the site, and starting and stopping have their own actions.
-        site = site with { Id = id, ApplicationPool = old.ApplicationPool, AutoStart = old.AutoStart };
+        site = site with { Id = id, ApplicationPool = old.ApplicationPool, AutoStart = old.AutoStart, TestOf = old.TestOf };
         if ((site.Type == SiteType.Proxy) != (old.Type == SiteType.Proxy) || (site.Deployment is null) != (old.Deployment is null)) throw new ConfigException("Where the content of a site comes from cannot be changed. Add a new site instead.");
         // What a repository holds is found out by building it.
         if (old.Deployment is not null) site = site with { PhysicalPath = old.PhysicalPath, Type = old.Type, Deployment = Clean(site.Deployment!) with { Folder = old.Deployment.Folder } };
@@ -278,10 +293,13 @@ internal sealed class Supervisor : IHostedService
     public Task RemoveSiteAsync(int id) => ChangeAsync(config =>
     {
         var site = FindSite(id);
+        if (config.Sites.FirstOrDefault(s => s.Id != id && s.PathRules.Any(r => r.SiteId == id)) is { } user) throw new ConfigException($"Site '{user.Name}' shows this site under one of its paths. Remove that path rule first.");
         if (site.Deployment is { } deployment) _deployer.Cancel(deployment.Folder);
+        _sharing.Stop(id);
         return ApplyAsync(config with
         {
-            Sites = [.. config.Sites.Where(s => s.Id != id)],
+            Sites = [.. config.Sites.Where(s => s.Id != id).Select(s => s.TestOf == id ? s with { TestOf = null } : s)],
+            Tasks = [.. config.Tasks.Where(t => t.SiteId != id)],
             ApplicationPools = [.. config.ApplicationPools.Where(p => !p.Name.Equals(site.ApplicationPool, StringComparison.OrdinalIgnoreCase))],
         }, $"Removed site '{site.Name}'");
     });

@@ -90,7 +90,9 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         var started = Stopwatch.GetTimestamp();
         SiteRoute? site;
         var patience = Interlocked.Increment(ref _waiting) <= MaxWaiting ? Patience : TimeSpan.Zero;
-        try { site = await router.FindAsync(connection.LocalIpAddress, connection.LocalPort, context.Request.Host.Host, patience, context.RequestAborted); }
+        var isShared = router.Table.Shared.TryGetValue(connection.LocalPort, out var shared);
+        if (isShared) context.Items[typeof(Sharing)] = true;
+        try { site = isShared ? await router.FindAsync(shared, patience, context.RequestAborted) : await router.FindAsync(connection.LocalIpAddress, connection.LocalPort, context.Request.Host.Host, patience, context.RequestAborted); }
         catch (OperationCanceledException) { return; }
         finally { Interlocked.Decrement(ref _waiting); }
 
@@ -122,6 +124,9 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         }
     }
 
+    /// <summary>Marks a visitor who came through the service that shares a site for an hour, and so only seems to be on this computer.</summary>
+    private static class Marks { public static bool IsShared(HttpContext context) => context.Items.ContainsKey(typeof(Sharing)); }
+    private struct Sharing;
     private sealed class Holder { public string Name = ""; }
 
     private static string Short(string text) => text.Length > 500 ? text[..500] : text;
@@ -183,7 +188,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     {
         if (traffic.ResponseHeaders.Count > 0) context.Response.OnStarting(() => { SetHeaders(context.Response.Headers, traffic.ResponseHeaders); return Task.CompletedTask; });
         var rule = traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
-        if (site.RedirectToHttps && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
+        if (site.RedirectToHttps && !Marks.IsShared(context) && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
         {
             // Temporary and keeping the method, because browsers would remember a permanent redirect after you turn it off.
             context.Response.StatusCode = 307;
@@ -197,7 +202,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             return;
         }
         // On the server itself the site stays visible, to look whether the work is done.
-        if (traffic.Maintenance.On && !(IPAddress.TryParse(visitor.Address, out var from) && IPAddress.IsLoopback(from)))
+        if (traffic.Maintenance.On && (Marks.IsShared(context) || !(IPAddress.TryParse(visitor.Address, out var from) && IPAddress.IsLoopback(from))))
         {
             context.Response.Headers.RetryAfter = "600";
             await ErrorAsync(context, 503, "Back Soon", traffic.Maintenance.Message, own: false);

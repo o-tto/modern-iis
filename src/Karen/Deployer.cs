@@ -71,6 +71,19 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         });
     }
 
+    public bool IsBusy(SiteConfig site) => _jobs.ContainsKey(site.Deployment!.Folder);
+
+    /// <summary>Whether the repository has a version that was not tried yet. A version that failed is not tried again, and one that was put back stays.</summary>
+    public async Task<bool> HasNewerAsync(SiteConfig site, CancellationToken stop)
+    {
+        var (folder, source) = (site.Deployment!.Folder, site.Deployment);
+        if (IsBusy(site)) return false;
+        if (HistoryOf(folder).Records.FirstOrDefault() is not { Commit: not "" } last || !Directory.Exists(Work(folder))) return true;
+        var newest = "";
+        await AshbyAsync(["newest", source.Repository, source.Branch], Work(folder), supervisor.Accounts.Build, GitEnvironment(source.Repository), _ => { }, (kind, value) => { if (kind == "NEWEST") newest = value; }, stop);
+        return newest != "" && !newest.StartsWith(last.Commit, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void Begin(SiteConfig site, Func<Action<string>, CancellationToken, Task> work)
     {
         var folder = site.Deployment!.Folder;
@@ -133,7 +146,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
             {
                 if (kind == "TYPE") record = record with { Kind = value.Split(' ')[0], Subfolder = value.Split(' ') is [_, var sub] ? sub : "" };
             }, token);
-            if (record.Kind is not ("app" or "static" or "spa") || record.Subfolder is not ("" or "wwwroot")) throw new DeploymentException("The build gave no usable result.");
+            if (record.Kind is not ("app" or "static" or "spa" or "node" or "python") || record.Subfolder is not ("" or "wwwroot")) throw new DeploymentException("The build gave no usable result.");
         }
         catch (DeploymentException e)
         {

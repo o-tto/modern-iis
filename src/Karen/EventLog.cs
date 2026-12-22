@@ -10,6 +10,7 @@ internal sealed class EventLog(ILogger<EventLog> logger, Locations locations)
     private string _file = "";
 
     private readonly Queue<ServerEvent> _events = new();
+    public event Action<ServerEvent>? Added;
 
     public void Info(string source, string message) => Add("Information", LogLevel.Information, source, message);
     public void Warn(string source, string message) => Add("Warning", LogLevel.Warning, source, message);
@@ -18,9 +19,11 @@ internal sealed class EventLog(ILogger<EventLog> logger, Locations locations)
     private void Add(string name, LogLevel level, string source, string message)
     {
         logger.Log(level, "{Source}: {Message}", source, message);
+        var added = new ServerEvent(DateTimeOffset.Now, name, source, message);
+        Added?.Invoke(added);
         lock (_events)
         {
-            _events.Enqueue(new(DateTimeOffset.Now, name, source, message));
+            _events.Enqueue(added);
             if (_events.Count > 500) _events.Dequeue();
             WriteToFile($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {name,-11} {source}: {message}{Environment.NewLine}");
         }
