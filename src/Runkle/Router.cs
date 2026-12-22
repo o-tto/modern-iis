@@ -23,19 +23,32 @@ public sealed class Router
     /// <summary>The answer for Let's Encrypt, when it is checking a domain right now.</summary>
     public string? ChallengeAnswer(string token) => _current.Table.Challenges?.GetValueOrDefault(token);
 
+    public RoutingTable Table => _current.Table;
+
     /// <summary>The certificate for a new https connection, by the name the visitor asked for.</summary>
     public string? CertificateFor(IPAddress? address, int port, string host) => Match(_current.Table, address, port, host)?.Binding.Certificate;
 
+    /// <summary>Asks Karen to start a site that sleeps.</summary>
+    public Action<int> Wake { get; set; } = _ => { };
+
     /// <summary>Waits while the app is starting. Returns null when no site matches.</summary>
-    public async Task<SiteRoute?> FindAsync(IPAddress? address, int port, string host, TimeSpan patience, CancellationToken token)
+    public Task<SiteRoute?> FindAsync(IPAddress? address, int port, string host, TimeSpan patience, CancellationToken token) =>
+        FindAsync(table => Match(table, address, port, host)?.Site, patience, token);
+
+    /// <summary>The site behind a path of another one.</summary>
+    public Task<SiteRoute?> FindAsync(int site, TimeSpan patience, CancellationToken token) =>
+        FindAsync(table => table.Sites.FirstOrDefault(s => s.SiteId == site), patience, token);
+
+    private async Task<SiteRoute?> FindAsync(Func<RoutingTable, SiteRoute?> match, TimeSpan patience, CancellationToken token)
     {
         using var deadline = new CancellationTokenSource(patience);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
         while (true)
         {
             var snapshot = _current;
-            var route = Match(snapshot.Table, address, port, host)?.Site;
-            if (route is not { State: RunState.Starting }) return route;
+            var route = match(snapshot.Table);
+            if (route is not { State: RunState.Starting or RunState.Sleeping }) return route;
+            if (route.State == RunState.Sleeping) Wake(route.SiteId);
             try { await snapshot.Replaced.Task.WaitAsync(either.Token); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return route; }
         }

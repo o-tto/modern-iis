@@ -10,10 +10,16 @@ public sealed record ServerConfig
 
     /// <summary>Addresses or ranges (10.8.0.0/24) of reverse proxies in front of this server. Only they are believed about who the visitor is.</summary>
     public IReadOnlyList<string> TrustedProxies { get; init; } = [];
+
+    public IReadOnlyList<TaskConfig> Tasks { get; init; } = [];
+    public NotificationConfig Notifications { get; init; } = new();
+    public DynamicDnsConfig DynamicDns { get; init; } = new();
+    public StatusPageConfig StatusPage { get; init; } = new();
+    public ProviderConfig SignInProviders { get; init; } = new();
 }
 
-/// <summary>App is a published ASP.NET Core app. Static is a folder with files, such as a built front end. Proxy passes everything to another server.</summary>
-public enum SiteType { App, Static, Proxy }
+/// <summary>App is a published ASP.NET Core app. Static is a folder with files, such as a built front end. Proxy passes everything to another server. Node and Python run the start command of the pool.</summary>
+public enum SiteType { App, Static, Proxy, Node, Python }
 
 public sealed record SiteConfig
 {
@@ -49,6 +55,21 @@ public sealed record SiteConfig
     /// <summary>Addresses or ranges that may visit the site. Empty lets everybody in.</summary>
     public IReadOnlyList<string> AllowedAddresses { get; init; } = [];
 
+    /// <summary>Addresses or ranges that are always refused.</summary>
+    public IReadOnlyList<string> BlockedAddresses { get; init; } = [];
+
+    public IReadOnlyList<RedirectRule> Redirects { get; init; } = [];
+    public SignInConfig SignIn { get; init; } = new();
+    public SiteLimits Limits { get; init; } = new();
+    public FilesConfig Files { get; init; } = new();
+    public MaintenanceConfig Maintenance { get; init; } = new();
+
+    /// <summary>Own pages for errors: the status, such as 404, and the full path of an HTML file.</summary>
+    public IReadOnlyDictionary<int, string> ErrorPages { get; init; } = new Dictionary<int, string>();
+
+    /// <summary>Set on a test version: the site that it can change places with.</summary>
+    public int? TestOf { get; init; }
+
     /// <summary>Set when the site is built from a Git repository. Its folder then belongs to Modern IIS.</summary>
     public DeploymentConfig? Deployment { get; init; }
 
@@ -81,7 +102,10 @@ public sealed record PathRule
 {
     /// <summary>Such as /api. Also covers everything below it.</summary>
     public required string Path { get; init; }
-    public required string ForwardTo { get; init; }
+    /// <summary>Empty when another site of this server answers.</summary>
+    public string ForwardTo { get; init; } = "";
+    /// <summary>Another site of this server. That is how several apps share one address, each with its own folder and process.</summary>
+    public int? SiteId { get; init; }
     /// <summary>/api/users arrives as /users.</summary>
     public bool RemovePath { get; init; }
 }
@@ -94,6 +118,8 @@ public sealed record DeploymentConfig
     public string Branch { get; init; } = "";
     /// <summary>The project file or folder inside the repository. Empty looks for it.</summary>
     public string Project { get; init; } = "";
+    /// <summary>Looks for a new version every few minutes, and installs it.</summary>
+    public bool AutoUpdate { get; init; }
     /// <summary>The name of the working folder. Chosen by the server.</summary>
     public string Folder { get; init; } = "";
 
@@ -132,6 +158,21 @@ public sealed record PoolConfig
     public int RapidFailMinutes { get; init; } = 5;
     public int StartupTimeLimitSeconds { get; init; } = 120;
     public int ShutdownTimeLimitSeconds { get; init; } = 30;
+
+    /// <summary>Names of environment variables whose value the manager does not show.</summary>
+    public IReadOnlyList<string> SecretVariables { get; init; } = [];
+    /// <summary>Asked every 30 seconds. After three wrong answers the app is recycled. Empty checks nothing.</summary>
+    public string HealthPath { get; init; } = "";
+    /// <summary>Recycles an app that uses more. Zero is no limit.</summary>
+    public int MaxMemoryMegabytes { get; init; }
+    /// <summary>Recycles every day at this time, such as 03:00.</summary>
+    public string RecycleAt { get; init; } = "";
+    /// <summary>Stops an app without visitors. The next visitor starts it again. Zero keeps it running.</summary>
+    public int IdleMinutes { get; init; }
+    /// <summary>For Node.js and Python: what starts the app, such as "server.js" or "-m uvicorn main:app --port {port}".</summary>
+    public string StartCommand { get; init; } = "";
+    /// <summary>An existing user of this machine. Empty gives the site its own.</summary>
+    public string RunAs { get; init; } = "";
 
     /// <summary>A renamed site keeps its old pool, so the obvious pool name can be taken.</summary>
     public static string NameFor(string site, IEnumerable<string> taken)

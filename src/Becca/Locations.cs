@@ -19,6 +19,7 @@ public sealed record Locations(string Data, string ControlEndpoint)
     public string Deployments(string folder) => Path.Combine(Data, "deployments", folder);
     public string BuildProfile => Path.Combine(Data, "build");
     public string GitHubToken => Path.Combine(Data, "github.token");
+    public string Secrets => Path.Combine(Data, "secrets.json");
     public string Logs => Path.Combine(Data, "logs");
     public string Statistics => Path.Combine(Data, "statistics.json");
     public string PoolProfile(string pool) => Path.Combine(Data, "pools", pool);

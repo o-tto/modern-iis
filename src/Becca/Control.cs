@@ -4,11 +4,15 @@ using System.Net.Sockets;
 
 namespace ModernIIS.Becca;
 
-public enum RunState { Stopped, Starting, Started, Stopping, Failed }
+/// <summary>Sleeping has no process, but the next visitor starts it.</summary>
+public enum RunState { Stopped, Starting, Started, Stopping, Failed, Sleeping }
 
 public sealed record ServerState(
     string Machine, string Version, RunState Proxy, int? ProxyPid,
-    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<string> TrustedProxies, bool HasGitHubToken, IReadOnlyList<ServerEvent> Events);
+    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<string> TrustedProxies, bool HasGitHubToken, IReadOnlyList<ServerEvent> Events)
+{
+    public IReadOnlyList<string> Secrets { get; init; } = [];
+}
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
 /// <param name="Deployment">Only for sites that are built from a repository.</param>
@@ -35,6 +39,11 @@ public sealed record PoolState(
 public sealed record CertificateState(CertificateConfig Config, string? IssuedBy, DateTimeOffset? Expires, string? Thumbprint, string? Problem);
 
 public sealed record ServerEvent(DateTimeOffset Time, string Level, string Source, string Message);
+/// <param name="Average">In milliseconds, like Slowest.</param>
+public sealed record PageStatistics(string Path, long Requests, long Errors, double Average, double Slowest);
+/// <summary>An error of an app, and how often it came back since the server started.</summary>
+public sealed record ErrorGroup(string Text, long Count, DateTimeOffset First, DateTimeOffset Last);
+public sealed record SecretValue(string Value);
 public sealed record OutputLine(DateTimeOffset Time, bool IsError, string Text);
 /// <param name="Type">Null looks at the folder to find out.</param>
 public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately, SiteType? Type = null,
@@ -106,6 +115,12 @@ public sealed class ControlClient : IDisposable
     public Task<string[]> GetDeploymentLogAsync(int site, string id) => Send<string[]>(HttpMethod.Get, $"sites/{site}/deployments/{id}/log");
     /// <summary>For private repositories. An empty token removes it.</summary>
     public Task SetGitHubTokenAsync(string token) => Send<object>(HttpMethod.Put, "github-token", new GitHubToken(token));
+
+    public Task<RequestEntry[]> GetRequestsAsync(int site) => Send<RequestEntry[]>(HttpMethod.Get, $"sites/{site}/requests");
+    public Task<PageStatistics[]> GetPagesAsync(int site) => Send<PageStatistics[]>(HttpMethod.Get, $"sites/{site}/pages");
+    public Task<ErrorGroup[]> GetErrorsAsync(string pool) => Send<ErrorGroup[]>(HttpMethod.Get, $"pools/{Uri.EscapeDataString(pool)}/errors");
+    /// <summary>An empty value removes the secret. It can never be read back.</summary>
+    public Task SetSecretAsync(string name, string value) => Send<object>(HttpMethod.Put, $"secrets/{name}", new SecretValue(value));
 
     /// <param name="site">0 for the whole server.</param>
     public Task<Statistics> GetStatisticsAsync(int site, StatisticsPeriod period) => Send<Statistics>(HttpMethod.Get, $"statistics/{site}/{period}");

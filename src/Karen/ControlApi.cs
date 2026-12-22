@@ -81,6 +81,10 @@ internal static class ControlApi
         app.MapGet("/sites/{id:int}/deployments", (int id) => supervisor.Deployments(id));
         app.MapPost("/sites/{id:int}/deployments/{version}/restore", (int id, string version) => supervisor.RestoreDeployment(id, version));
         app.MapGet("/sites/{id:int}/deployments/{version}/log", (int id, string version) => supervisor.DeploymentLog(id, version));
+        app.MapGet("/sites/{id:int}/requests", (int id) => supervisor.Requests(id));
+        app.MapGet("/sites/{id:int}/pages", (int id) => supervisor.Pages(id));
+        app.MapGet("/pools/{name}/errors", (string name) => supervisor.Errors(name));
+        app.MapPut("/secrets/{name}", (string name, SecretValue secret) => supervisor.SetSecretAsync(name, secret.Value));
         app.MapPut("/github-token", (GitHubToken token) => supervisor.SetGitHubToken(token.Token));
         app.MapPut("/trusted-proxies", (string[] addresses) => supervisor.UpdateTrustedProxiesAsync(addresses));
         app.MapGet("/statistics/{site:int}/{period}", (int site, StatisticsPeriod period) => supervisor.Statistics(site, period));

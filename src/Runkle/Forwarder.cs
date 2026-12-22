@@ -11,7 +11,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace ModernIIS.Runkle;
 
 /// <summary>Handles one request: find the site, pass it to the app or to another server, or explain why not.</summary>
-public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter meter, Servers servers) : IDisposable
+public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter meter, Servers servers, Guard guard, SignIn signIn) : IDisposable
 {
     // Marks requests that went through this process, to notice a site that forwards to itself.
     private static readonly string Mark = "modern-iis-" + Guid.NewGuid().ToString("N")[..12];
@@ -82,6 +82,11 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             await context.Response.WriteAsync(answer, context.RequestAborted);
             return;
         }
+        if (router.Table.Status is { } status && connection.LocalPort == status.Port)
+        {
+            await StatusAsync(context, status);
+            return;
+        }
         var started = Stopwatch.GetTimestamp();
         SiteRoute? site;
         var patience = Interlocked.Increment(ref _waiting) <= MaxWaiting ? Patience : TimeSpan.Zero;
@@ -94,24 +99,88 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             await ErrorAsync(context, 404, "Not Found", "No website on this server is configured for this address.");
             return;
         }
-        try { await AnswerAsync(context, site); }
+        var visitor = Visitor.Of(connection.RemoteIpAddress, context.Request.Headers, context.Request.Scheme, context.Request.Host.Value ?? "", _trusted);
+        var limits = (site.Traffic ?? SiteTraffic.Plain).Limits;
+        var user = new Holder();
+        var original = context.Response.Body;
+        var sent = new CountingStream(original, guard, site.SiteId, limits.KilobytesPerSecond);
+        context.Response.Body = sent;
+        // Taken now: the forwarder and the pages of the sign-in can change the request.
+        var (method, host, path) = (context.Request.Method, context.Request.Host.Value ?? "", context.Request.Path.Value ?? "/");
+        var (agent, referer) = (context.Request.Headers.UserAgent.ToString(), context.Request.Headers.Referer.ToString());
+        try { await AnswerAsync(context, site, visitor, user); }
         finally
         {
+            context.Response.Body = original;
+            if (limits.BlockAttackers && context.Response.StatusCode is 401 or 403 or 404) guard.Failed(visitor.Address, path);
+            var question = referer.IndexOf('?');
+            meter.Add(new RequestEntry(site.SiteId, DateTimeOffset.Now, visitor.Address, user.Name, method, Short(host), Short(path), context.Response.StatusCode,
+                Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 1), sent.Sent, Short(agent), Short(question < 0 ? referer : referer[..question])));
             var endless = context.Response.StatusCode == 101 || context.WebSockets.IsWebSocketRequest || context.Request.Method == "CONNECT"
                 || context.Response.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
             meter.Add(site.SiteId, Stopwatch.GetElapsedTime(started), !endless);
         }
     }
 
-    private async Task AnswerAsync(HttpContext context, SiteRoute site)
+    private sealed class Holder { public string Name = ""; }
+
+    private static string Short(string text) => text.Length > 500 ? text[..500] : text;
+
+    private static async Task StatusAsync(HttpContext context, StatusPage page)
     {
-        var visitor = Visitor.Of(context.Connection.RemoteIpAddress, context.Request.Headers, context.Request.Scheme, context.Request.Host.Value ?? "", _trusted);
+        context.Response.Headers.CacheControl = "no-store";
+        var asked = System.Text.Encoding.UTF8.GetBytes(context.Request.Path.Value ?? "");
+        if (!CryptographicOperations.FixedTimeEquals(asked, System.Text.Encoding.UTF8.GetBytes(page.Path))) { context.Response.StatusCode = 404; return; }
+        context.Response.ContentType = "text/html; charset=utf-8";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        await context.Response.WriteAsync(page.Html, context.RequestAborted);
+    }
+
+    private async Task AnswerAsync(HttpContext context, SiteRoute site, Visitor visitor, Holder user)
+    {
         var traffic = site.Traffic ?? SiteTraffic.Plain;
-        if (traffic.AllowedAddresses.Count > 0 && !servers.MayVisit(traffic, visitor.Address))
+        context.Items[typeof(SiteTraffic)] = traffic; // for its error pages
+        var limits = traffic.Limits;
+        if (!servers.MayVisit(traffic, visitor.Address) || limits.BlockAttackers && guard.IsExiled(visitor.Address))
         {
             await ErrorAsync(context, 403, "Forbidden", "You do not have permission to view this website from this address.");
             return;
         }
+        if (!guard.MayAsk(site.SiteId, visitor.Address, limits.RequestsPerMinute))
+        {
+            context.Response.Headers.RetryAfter = "60";
+            await ErrorAsync(context, 429, "Too Many Requests", "You asked too much in a short time. Try again in a minute.");
+            return;
+        }
+        if (limits.UploadMegabytes > 0)
+        {
+            var most = limits.UploadMegabytes * 1024L * 1024;
+            if (context.Request.ContentLength > most) { await ErrorAsync(context, 413, "Content Too Large", $"This website takes at most {limits.UploadMegabytes} MB at once."); return; }
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = most;
+        }
+        if (!guard.Enter(site.SiteId, limits.Connections)) { await ErrorAsync(context, 503, "Service Unavailable", "This website is too busy now."); return; }
+        try { await PassAsync(context, site, traffic, visitor, user); }
+        finally { guard.Leave(site.SiteId); }
+    }
+
+    private static string? RedirectFor(HttpContext context, SiteTraffic traffic, out bool permanent)
+    {
+        permanent = false;
+        foreach (var rule in traffic.Redirects.OrderByDescending(r => r.Path.Length).ThenByDescending(r => r.Host.Length))
+        {
+            var rest = context.Request.Path;
+            if (rule.Host != "" && !rule.Host.Equals(context.Request.Host.Host, StringComparison.OrdinalIgnoreCase)) continue;
+            if (rule.Path is not ("" or "/") && !context.Request.Path.StartsWithSegments(rule.Path, out rest)) continue;
+            // example.com to https://www.example.com on the same site would otherwise go round forever.
+            if (Uri.TryCreate(rule.To, UriKind.Absolute, out var target) && target.Scheme is "http" or "https" && rule.Host == "" && rule.Path is "" or "/" && target!.Host.Equals(context.Request.Host.Host, StringComparison.OrdinalIgnoreCase)) continue;
+            permanent = rule.Permanent;
+            return !rule.KeepRest ? rule.To : rule.To.TrimEnd('/') + (rest.HasValue ? rest.ToUriComponent() : rule.To.EndsWith('/') ? "/" : "") + context.Request.QueryString.ToUriComponent() is { Length: > 0 } full ? full : "/";
+        }
+        return null;
+    }
+
+    private async Task PassAsync(HttpContext context, SiteRoute site, SiteTraffic traffic, Visitor visitor, Holder user)
+    {
         if (traffic.ResponseHeaders.Count > 0) context.Response.OnStarting(() => { SetHeaders(context.Response.Headers, traffic.ResponseHeaders); return Task.CompletedTask; });
         var rule = traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
         if (site.RedirectToHttps && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
@@ -119,19 +188,57 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             // Temporary and keeping the method, because browsers would remember a permanent redirect after you turn it off.
             context.Response.StatusCode = 307;
             context.Response.Headers.Location = target;
+            return;
+        }
+        if (RedirectFor(context, traffic, out var permanent) is { } elsewhere)
+        {
+            context.Response.StatusCode = permanent ? 308 : 307;
+            context.Response.Headers.Location = elsewhere;
+            return;
+        }
+        // On the server itself the site stays visible, to look whether the work is done.
+        if (traffic.Maintenance.On && !(IPAddress.TryParse(visitor.Address, out var from) && IPAddress.IsLoopback(from)))
+        {
+            context.Response.Headers.RetryAfter = "600";
+            await ErrorAsync(context, 503, "Back Soon", traffic.Maintenance.Message, own: false);
+            return;
+        }
+        context.Request.Headers.Remove(SignIn.UserHeader); // only we say who somebody is
+        if (traffic.SignIn.IsOn)
+        {
+            if (await signIn.CheckAsync(context, site, traffic.SignIn, visitor) is not { } name) return;
+            user.Name = name;
+            if (name != "") context.Request.Headers[SignIn.UserHeader] = Uri.EscapeDataString(name);
+        }
+        if (rule?.SiteId is { } id)
+        {
+            // Another site of this server, with its own app. Its settings for traffic are not used; those of this site are.
+            SiteRoute? other;
+            try { other = await router.FindAsync(id, Patience, context.RequestAborted); } catch (OperationCanceledException) { return; }
+            if (other is not { State: RunState.Started }) await ErrorAsync(context, 503, "Service Unavailable", "The service is unavailable.");
+            else
+            {
+                guard.Enter(other.SiteId, 0); // so that it does not go to sleep
+                try { await LocalAsync(context, other, traffic, visitor, rule.RemovePath ? rule.Path : null); }
+                finally { guard.Leave(other.SiteId); }
+            }
         }
         else if (rule is null && site.State != RunState.Started) await ErrorAsync(context, 503, "Service Unavailable", "The service is unavailable.");
         else if ((site.ForwardTo ?? rule?.ForwardTo) is not null && context.Request.Headers.Via.Any(v => v?.Contains(Mark, StringComparison.Ordinal) == true))
             await ErrorAsync(context, 508, "Loop Detected", "This website forwards to itself.");
         else if (rule is not null || site.ForwardTo is not null) await RemoteAsync(context, site, traffic, rule, visitor);
-        else
+        else await LocalAsync(context, site, traffic, visitor, null);
+    }
+
+    private async Task LocalAsync(HttpContext context, SiteRoute site, SiteTraffic traffic, Visitor visitor, string? removePath)
+    {
+        var transformer = new Transformer(visitor, traffic, remote: false, removePath: removePath, ownPages: site.IsStatic);
+        var error = await forwarder.SendAsync(context, $"http://127.0.0.1:{site.Port}", _client, Request, transformer);
+        if (transformer.Replaced is { } replaced) await ErrorAsync(context, replaced, "", "");
+        else if (error != ForwarderError.None && !context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
         {
-            var error = await forwarder.SendAsync(context, $"http://127.0.0.1:{site.Port}", _client, Request, new Transformer(visitor, traffic, remote: false));
-            if (error != ForwarderError.None && !context.Response.HasStarted && !context.RequestAborted.IsCancellationRequested)
-            {
-                if (context.Response.StatusCode == 504) await ErrorAsync(context, 504, "Gateway Timeout", "The application took too long to answer.");
-                else if (context.Response.StatusCode >= 500) await ErrorAsync(context, 502, "Bad Gateway", "The application stopped before it answered.");
-            }
+            if (context.Response.StatusCode == 504) await ErrorAsync(context, 504, "Gateway Timeout", "The application took too long to answer.");
+            else if (context.Response.StatusCode >= 500) await ErrorAsync(context, 502, "Bad Gateway", "The application stopped before it answered.");
         }
     }
 
@@ -193,24 +300,40 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         return $"https://{(binding.Port == 443 ? new HostString(host).ToUriComponent() : target.ToUriComponent())}{context.Request.PathBase.ToUriComponent()}{context.Request.Path.ToUriComponent()}{context.Request.QueryString.ToUriComponent()}";
     }
 
-    private static Task ErrorAsync(HttpContext context, int status, string title, string text)
+    /// <param name="own">Shows the page that the owner of the site made for this error, when there is one.</param>
+    private static Task ErrorAsync(HttpContext context, int status, string title, string text, bool own = true)
     {
+        var wait = context.Response.Headers.RetryAfter;
         context.Response.Clear();
         context.Response.StatusCode = status;
-        if (status == 503) context.Response.Headers.RetryAfter = "5";
+        if (wait.Count > 0) context.Response.Headers.RetryAfter = wait;
+        else if (status == 503) context.Response.Headers.RetryAfter = "5";
+        text = WebUtility.HtmlEncode(text);
         context.Response.ContentType = "text/html; charset=utf-8";
         var body = $"""
             <!DOCTYPE html>
             <html><head><title>{title}</title></head>
-            <body><h2>{title}</h2><hr><p>HTTP Error {status}. {text}</p></body></html>
+            <body><h2>{title}</h2><hr><p>{(own ? $"HTTP Error {status}. " : "")}{text}</p></body></html>
             """;
+        if (own && context.Items[typeof(SiteTraffic)] is SiteTraffic traffic && traffic.ErrorPages.TryGetValue(status, out var page)) body = page;
         context.Response.ContentLength = System.Text.Encoding.UTF8.GetByteCount(body);
         return HttpMethods.IsHead(context.Request.Method) ? Task.CompletedTask : context.Response.WriteAsync(body, context.RequestAborted);
     }
 
     /// <summary>The app sees the original host name and the real visitor. Values sent by the visitor are replaced, not trusted.</summary>
-    private sealed class Transformer(Visitor visitor, SiteTraffic traffic, bool remote, bool useServerName = false, string? removePath = null) : HttpTransformer
+    private sealed class Transformer(Visitor visitor, SiteTraffic traffic, bool remote, bool useServerName = false, string? removePath = null, bool ownPages = false) : HttpTransformer
     {
+        /// <summary>The status of an answer that makes place for a page of the site itself.</summary>
+        public int? Replaced { get; private set; }
+
+        public override async ValueTask<bool> TransformResponseAsync(HttpContext context, HttpResponseMessage? response, CancellationToken token)
+        {
+            var copy = await base.TransformResponseAsync(context, response, token);
+            if (!ownPages || response is null || !traffic.ErrorPages.ContainsKey((int)response.StatusCode)) return copy;
+            Replaced = (int)response.StatusCode;
+            return false;
+        }
+
         public override async ValueTask TransformRequestAsync(HttpContext context, HttpRequestMessage request, string destination, CancellationToken token)
         {
             await base.TransformRequestAsync(context, request, destination, token);

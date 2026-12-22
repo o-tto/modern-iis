@@ -13,7 +13,9 @@ using var services = new ServiceCollection().AddLogging().AddHttpForwarder().Bui
 var router = new Router();
 var meter = new Meter();
 var servers = new Servers();
-using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter, servers);
+var guard = new Guard();
+using var signIn = new SignIn(router, guard);
+using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter, servers, guard, signIn);
 servers.ClientFor = forwarder.RemoteClient;
 var certificates = new Certificates(router);
 await using var listeners = new Listeners(forwarder.HandleAsync, certificates);
@@ -21,6 +23,16 @@ await using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFl
 using var input = new StreamReader(Console.OpenStandardInput());
 
 var writing = new SemaphoreSlim(1); // reports and measurements share the pipe
+var asked = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
+router.Wake = site =>
+{
+    // Many visitors can wait for the same site; asking once per second is enough.
+    var now = Environment.TickCount64;
+    if (asked.TryGetValue(site, out var last) && now - last < 1000) return;
+    asked[site] = now;
+    _ = WriteAsync(new ProxyMessage { Wake = site });
+};
+guard.Report = text => _ = WriteAsync(new ProxyMessage { Blocked = text });
 using var ending = new CancellationTokenSource();
 var measuring = ReportTrafficAsync();
 var checking = servers.CheckAsync(ending.Token);
@@ -61,6 +73,9 @@ async Task ReportTrafficAsync()
         try { await Task.Delay(1000, ending.Token); } catch (OperationCanceledException) { }
         if (servers.Changes() is { } down) await WriteAsync(new ProxyMessage(Down: down));
         if (meter.Take() is { Count: > 0 } traffic) await WriteAsync(new ProxyMessage(Traffic: traffic));
+        if (meter.TakeEntries() is { Entries.Count: > 0 } log) await WriteAsync(new ProxyMessage { Requests = log.Entries, Skipped = log.Skipped });
+        if (guard.TakeBusy() is { Count: > 0 } busy) await WriteAsync(new ProxyMessage { Busy = busy });
+        guard.Clean();
         if (ending.IsCancellationRequested) return;
     }
 }

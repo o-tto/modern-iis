@@ -11,10 +11,10 @@ namespace ModernIIS.Karen;
 /// </summary>
 internal sealed class Pool
 {
-    private enum Command { Start, Stop, Recycle }
+    private enum Command { Start, Stop, Recycle, Sleep }
     /// <param name="Result">The problem of the new version, or null when it runs or does not have to run.</param>
     private sealed record Swap(Func<Task> Change, TaskCompletionSource<string?> Result);
-    private enum Outcome { Ready, Failed, Stop }
+    private enum Outcome { Ready, Failed, Stop, Sleep }
 
     /// <summary>For requests that the proxy had already assigned to a process, but not handed over yet, when it learned about the change.</summary>
     private static readonly TimeSpan LastRequests = TimeSpan.FromSeconds(1);
@@ -38,6 +38,7 @@ internal sealed class Pool
     public PoolConfig Config { get; private set; }
     public SiteConfig Site { get; private set; }
     public OutputBuffer Output { get; } = new();
+    public ErrorGroups Errors { get; } = new();
     public RunState State { get; private set; } = RunState.Stopped;
     public int Port { get; private set; }
     public Task Completed { get; }
@@ -51,6 +52,7 @@ internal sealed class Pool
     public void Start() => _commands.Writer.TryWrite(Command.Start);
     public void Stop() => _commands.Writer.TryWrite(Command.Stop);
     public void Recycle() => _commands.Writer.TryWrite(Command.Recycle);
+    public void Sleep() => _commands.Writer.TryWrite(Command.Sleep);
 
     /// <summary>
     /// Changes the files of the app while it does not run. Visitors wait during that time.
@@ -101,6 +103,7 @@ internal sealed class Pool
     {
         lock (_failures) _failures.Clear();
         Problem = null;
+        var asleep = false;
         try
         {
             while (true)
@@ -113,7 +116,7 @@ internal sealed class Pool
                     _supervisor.Events.Info(Source, $"Started '{Site.Name}' as process {_current!.Pid}.");
                     outcome = await WatchAsync();
                 }
-                if (outcome == Outcome.Stop) return;
+                if (outcome is Outcome.Stop or Outcome.Sleep) { asleep = outcome == Outcome.Sleep; return; }
                 if (RegisterFailure() is not { } delay)
                 {
                     _supervisor.Events.Error(Source, $"Stopped by rapid-fail protection after {Config.RapidFailMaxFailures} failures within {Config.RapidFailMinutes} minutes. Last problem: {Problem}");
@@ -130,12 +133,13 @@ internal sealed class Pool
             {
                 if (_current is { } process)
                 {
-                    Set(RunState.Stopping, null);
+                    Set(asleep ? RunState.Sleeping : RunState.Stopping, null);
+                    if (asleep) { await _supervisor.PublishAsync(); await Task.Delay(LastRequests); } // from here on the proxy keeps visitors until the app is back
                     await process.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
                     _current = null;
                 }
-                Set(RunState.Stopped, null);
-                _supervisor.Events.Info(Source, "Stopped.");
+                Set(asleep ? RunState.Sleeping : RunState.Stopped, null);
+                _supervisor.Events.Info(Source, asleep ? $"Nobody visited '{Site.Name}' for {Config.IdleMinutes} minutes, so it sleeps until the next visitor." : "Stopped.");
             }
         }
     }
@@ -155,6 +159,7 @@ internal sealed class Pool
             var command = await NextAsync();
             _next = null;
             if (command == Command.Stop) return Outcome.Stop;
+            if (command == Command.Sleep) return Outcome.Sleep;
             if (command != Command.Recycle) continue;
 
             if (_swap is null) _supervisor.Events.Info(Source, "Recycling: starting a new process next to the old one.");
@@ -221,7 +226,7 @@ internal sealed class Pool
             _supervisor.Events.Error(Source, Problem);
             return Outcome.Failed;
         }
-        _ = process.Capture(Output.Add);
+        _ = process.Capture((isError, line) => { Output.Add(isError, line); Errors.Add(line); });
 
         var deadline = DateTimeOffset.Now.AddSeconds(Config.StartupTimeLimitSeconds);
         while (true)
@@ -325,6 +330,8 @@ internal sealed class Pool
         foreach (var (key, value) in command.Environment) environment[key] = value;
         foreach (var (key, value) in Config.Environment) environment[key] = value;
         environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
+        // A line "Urls" in appsettings.json goes before ASPNETCORE_URLS, and this goes before that line.
+        environment["URLS"] = $"http://127.0.0.1:{port}";
         // For apps that call UseHttpsRedirection themselves.
         if (HttpsPort(Site) is { } https) environment.TryAdd("ASPNETCORE_HTTPS_PORT", https.ToString());
         environment.TryAdd("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true");

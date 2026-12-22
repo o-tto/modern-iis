@@ -5,22 +5,58 @@ namespace ModernIIS.Becca;
 
 /// <param name="State">Started forwards, Starting holds requests for a moment, anything else answers 503.</param>
 /// <param name="ForwardTo">Another server. Null for an app on this machine, which is reached by its port.</param>
-public sealed record SiteRoute(int SiteId, IReadOnlyList<BindingConfig> Bindings, RunState State, int Port, bool RedirectToHttps = false, string? ForwardTo = null, string? ForwardAuthority = null, SiteTraffic? Traffic = null);
+public sealed record SiteRoute(int SiteId, IReadOnlyList<BindingConfig> Bindings, RunState State, int Port, bool RedirectToHttps = false, string? ForwardTo = null, string? ForwardAuthority = null, SiteTraffic? Traffic = null, bool IsStatic = false);
 
 /// <summary>What the proxy does with the requests of a site. The same settings as in SiteConfig.</summary>
 public sealed record SiteTraffic(ForwardingConfig Forwarding, IReadOnlyList<PathRule> PathRules, IReadOnlyDictionary<string, string> ResponseHeaders, IReadOnlyDictionary<string, string> RequestHeaders, IReadOnlyList<string> AllowedAddresses)
 {
+    public IReadOnlyList<string> BlockedAddresses { get; init; } = [];
+    public IReadOnlyList<RedirectRule> Redirects { get; init; } = [];
+    public SignInConfig SignIn { get; init; } = new();
+    public SiteLimits Limits { get; init; } = new();
+    public MaintenanceConfig Maintenance { get; init; } = new();
+    /// <summary>The HTML itself, because the proxy cannot read the files of a site.</summary>
+    public IReadOnlyDictionary<int, string> ErrorPages { get; init; } = new Dictionary<int, string>();
+
     public static readonly SiteTraffic Plain = new(new(), [], new Dictionary<string, string>(), new Dictionary<string, string>(), []);
-    public static SiteTraffic Of(SiteConfig site) => new(site.Forwarding, site.PathRules, site.ResponseHeaders, site.RequestHeaders, site.AllowedAddresses);
+    public static SiteTraffic Of(SiteConfig site) => new(site.Forwarding, site.PathRules, site.ResponseHeaders, site.RequestHeaders, site.AllowedAddresses)
+    {
+        BlockedAddresses = site.BlockedAddresses, Redirects = site.Redirects, SignIn = site.SignIn, Limits = site.Limits, Maintenance = site.Maintenance,
+    };
 }
 
 /// <param name="Certificates">Name and PFX, base64. The proxy account cannot read the key files, so it gets them here.</param>
 /// <param name="Challenges">Token and answer for Let's Encrypt while it checks a domain.</param>
 public sealed record RoutingTable(long Version, IReadOnlyList<SiteRoute> Sites, IReadOnlyDictionary<string, string>? Certificates = null,
-    IReadOnlyDictionary<string, string>? Challenges = null, int ChallengePort = 0, IReadOnlyList<string>? TrustedProxies = null);
+    IReadOnlyDictionary<string, string>? Challenges = null, int ChallengePort = 0, IReadOnlyList<string>? TrustedProxies = null)
+{
+    public ProviderConfig Providers { get; init; } = new();
+    /// <summary>The secret of every provider, by its name.</summary>
+    public IReadOnlyDictionary<string, string> ProviderSecrets { get; init; } = new Dictionary<string, string>();
+    /// <summary>Signs the cookies of visitors who are signed in, so that a restart does not sign them out.</summary>
+    public string CookieKey { get; init; } = "";
+    public StatusPage? Status { get; init; }
+}
+
+/// <param name="Path">Hard to guess, because everybody who knows it can see the page.</param>
+public sealed record StatusPage(int Port, string Path, string Html);
+
+/// <summary>One line of the request log. Without the part after the question mark, because that can hold secrets.</summary>
+public sealed record RequestEntry(int Site, DateTimeOffset Time, string Address, string User, string Method, string Host, string Path, int Status, double Milliseconds, long Bytes, string Agent, string Referer);
 
 /// <param name="Down">Every server that sites forward to and that does not answer now, with the reason.</param>
-public sealed record ProxyMessage(RoutingReport? Routing = null, IReadOnlyDictionary<int, Traffic>? Traffic = null, IReadOnlyDictionary<string, string>? Down = null);
+public sealed record ProxyMessage(RoutingReport? Routing = null, IReadOnlyDictionary<int, Traffic>? Traffic = null, IReadOnlyDictionary<string, string>? Down = null)
+{
+    public IReadOnlyList<RequestEntry>? Requests { get; init; }
+    /// <summary>Requests that were left out, because there were too many in one second.</summary>
+    public long Skipped { get; init; }
+    /// <summary>A visitor wants a site that sleeps.</summary>
+    public int? Wake { get; init; }
+    /// <summary>Sites with visitors in the last second, including those that keep a connection open.</summary>
+    public IReadOnlyList<int>? Busy { get; init; }
+    /// <summary>An address that was shut out, and why.</summary>
+    public string? Blocked { get; init; }
+}
 
 /// <param name="FailedPorts">Ports that could not be opened, with the reason.</param>
 public sealed record RoutingReport(long Version, IReadOnlyDictionary<int, string> FailedPorts, bool ListenersReady);

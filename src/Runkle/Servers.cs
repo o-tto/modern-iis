@@ -49,9 +49,9 @@ public sealed class Servers
 
     public void Replace(RoutingTable table)
     {
-        _allowed = table.Sites.Where(s => s.Traffic is { AllowedAddresses.Count: > 0 }).Select(s => string.Join(' ', s.Traffic!.AllowedAddresses)).Distinct()
+        _allowed = table.Sites.Where(s => s.Traffic is not null).SelectMany(s => new[] { s.Traffic!.AllowedAddresses, s.Traffic.BlockedAddresses }).Where(a => a.Count > 0).Select(a => string.Join(' ', a)).Distinct()
             .ToDictionary(a => a, a => Visitor.ParseTrusted(a.Split(' ')));
-        var wanted = table.Sites.SelectMany(s => Of(s).Concat((s.Traffic?.PathRules ?? []).Select(r => Clean(r.ForwardTo)))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var wanted = table.Sites.SelectMany(s => Of(s).Concat((s.Traffic?.PathRules ?? []).Where(r => r.SiteId is null).Select(r => Clean(r.ForwardTo)))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var gone in _servers.Keys.Where(k => !wanted.Contains(k))) _servers.TryRemove(gone, out _);
         foreach (var address in wanted) Get(address);
         _checks = [.. table.Sites.Where(s => s.ForwardTo is not null && s.Traffic?.Forwarding.HealthPath is { Length: > 0 })
@@ -65,7 +65,10 @@ public sealed class Servers
     public Server Get(string address) => _servers.GetOrAdd(Clean(address), a => new(a));
 
     public bool MayVisit(SiteTraffic traffic, string address) =>
-        IPAddress.TryParse(address, out var visitor) && _allowed.TryGetValue(string.Join(' ', traffic.AllowedAddresses), out var ranges) && ranges.Any(r => r.Contains(visitor));
+        (traffic.AllowedAddresses.Count == 0 || IsIn(traffic.AllowedAddresses, address)) && (traffic.BlockedAddresses.Count == 0 || !IsIn(traffic.BlockedAddresses, address));
+
+    private bool IsIn(IReadOnlyList<string> addresses, string address) =>
+        IPAddress.TryParse(address, out var visitor) && _allowed.TryGetValue(string.Join(' ', addresses), out var ranges) && ranges.Any(r => r.Contains(visitor));
 
     public bool HasOther(SiteRoute site, ForwardingConfig options, HashSet<Server> tried) => options.MoreServers.Count > 0 && Of(site).Select(Get).Any(s => !tried.Contains(s));
 

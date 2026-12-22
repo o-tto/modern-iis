@@ -20,13 +20,20 @@ internal sealed class Supervisor : IHostedService
     private readonly Deployer _deployer;
     private readonly CancellationTokenSource _stopping = new();
     private Task _saving = Task.CompletedTask;
+    private Task _caring = Task.CompletedTask;
+    private readonly RequestLog _requests;
+    private readonly Caretaker _caretaker;
+    private readonly Secrets _secrets;
 
     public Supervisor(Locations locations, ConfigStore store, Accounts accounts, EventLog events)
     {
         (_locations, _store, Accounts, Events) = (locations, store, accounts, events);
         _traffic = new(locations.Statistics);
         _deployer = new(this, locations);
-        _proxy = new(events, accounts, traffic => _traffic.Add(traffic, DateTimeOffset.Now));
+        _proxy = new(events, accounts, traffic => _traffic.Add(traffic, DateTimeOffset.Now), Hear);
+        _requests = new(locations.Logs, id => store.Current.Sites.FirstOrDefault(s => s.Id == id)?.Name);
+        _caretaker = new(this);
+        _secrets = new(locations.Secrets);
         _certificates = new(new CertificateFiles(locations.Certificates), events, () => PublishAsync(untilPortsAreOpen: true),
             () => _proxy.FailedPorts.GetValueOrDefault(store.Current.LetsEncrypt.HttpPort));
     }
@@ -43,6 +50,7 @@ internal sealed class Supervisor : IHostedService
         _proxy.Start();
         _certificates.Start();
         _saving = SaveTrafficAsync();
+        _caring = _caretaker.RunAsync(() => _pools.Values, _stopping.Token);
         return Task.CompletedTask;
     }
 
@@ -62,9 +70,19 @@ internal sealed class Supervisor : IHostedService
         await _certificates.StopAsync();
         await _proxy.StopAsync(); // before the apps, so that no visitor reaches an app that is going away
         _stopping.Cancel();
-        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing).Append(_saving));
+        await Task.WhenAll(_pools.Values.Select(p => p.CloseAsync()).Concat(_closing).Append(_saving).Append(_caring));
+        _requests.Dispose();
         Events.Info("Karen", "Stopped.");
     }
+
+    private void Hear(ProxyMessage message)
+    {
+        if (message.Requests is { } entries) _requests.Add(entries, message.Skipped);
+        foreach (var id in message.Busy ?? []) if (PoolFor(id) is { } visited) _caretaker.Visited(visited.Config.Name);
+        if (message.Wake is { } site && PoolFor(site) is { State: RunState.Sleeping } sleeping) sleeping.Start();
+    }
+
+    private Pool? PoolFor(int site) => _store.Current.Sites.FirstOrDefault(s => s.Id == site) is { } found ? _pools.GetValueOrDefault(found.ApplicationPool) : null;
 
     /// <summary>Sends the current situation to the proxy. Completes when the proxy uses it.</summary>
     public Task PublishAsync(bool untilPortsAreOpen = false)
@@ -76,11 +94,20 @@ internal sealed class Supervisor : IHostedService
     private RoutingTable Routes()
     {
         var config = _store.Current;
-        var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority, Traffic: SiteTraffic.Of(site))
+        var sites = config.Sites.Where(s => s.AutoStart).Select(site => site.Type == SiteType.Proxy ? new SiteRoute(site.Id, site.Bindings, RunState.Started, 0, site.RedirectToHttps, site.ForwardTo.TrimEnd('/'), site.ForwardAuthority, Traffic: TrafficOf(site))
             : _pools.TryGetValue(site.ApplicationPool, out var pool)
-            ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps, Traffic: SiteTraffic.Of(site))
+            ? new SiteRoute(site.Id, site.Bindings, pool.State, pool.Port, site.RedirectToHttps, Traffic: TrafficOf(site), IsStatic: site.Type == SiteType.Static)
             : new SiteRoute(site.Id, site.Bindings, RunState.Stopped, 0)).ToList();
-        return new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies);
+        return new(0, sites, _certificates.Loaded, _certificates.Challenges, config.LetsEncrypt.HttpPort, config.TrustedProxies) { Providers = config.SignInProviders, ProviderSecrets = _secrets.Providers, CookieKey = _secrets.CookieKey };
+    }
+
+    private SiteTraffic TrafficOf(SiteConfig site)
+    {
+        var pages = new Dictionary<int, string>();
+        foreach (var (status, file) in site.ErrorPages)
+            try { if (new FileInfo(file) is { Exists: true, Length: < 256 * 1024 }) pages[status] = File.ReadAllText(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // visitors then get the ordinary page
+        return SiteTraffic.Of(site) with { ErrorPages = pages };
     }
 
     // ---- What the GUI sees ----
@@ -92,7 +119,7 @@ internal sealed class Supervisor : IHostedService
             Environment.MachineName, typeof(Supervisor).Assembly.GetName().Version!.ToString(3), _proxy.State, _proxy.Pid,
             [.. config.Sites.Select(s => new SiteState(s, s.AutoStart ? RunState.Started : RunState.Stopped, ProblemOf(s), s.Deployment is { } d ? _deployer.Describe(d.Folder) : null))],
             [.. config.Sites.Select(s => _pools.GetValueOrDefault(s.ApplicationPool)?.Describe()).OfType<PoolState>()],
-            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent());
+            [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent()) { Secrets = _secrets.Known };
     }
 
     private string? ProblemOf(SiteConfig site)
@@ -115,6 +142,10 @@ internal sealed class Supervisor : IHostedService
     private static bool IsInstalled(SiteConfig site) => site.Deployment is null || Directory.Exists(site.PhysicalPath);
     public Statistics Statistics(int site, StatisticsPeriod period) => _traffic.Describe(site, period, DateTimeOffset.Now);
     public OutputLine[] Output(string pool) => FindPool(pool).Output.Recent();
+    public ErrorGroup[] Errors(string pool) => FindPool(pool).Errors.List();
+    public RequestEntry[] Requests(int site) => _requests.Latest(FindSite(site).Id);
+    public PageStatistics[] Pages(int site) => _requests.Pages(FindSite(site).Id);
+    public Task SetSecretAsync(string name, string value) { _secrets.Set(name, value); return PublishAsync(); }
     public string AuthorityPem => _certificates.AuthorityPem;
     public IReadOnlyList<HistoryItem> History() => [.. _store.History().Select(h => new HistoryItem(h.Id, h.Time, h.Description))];
 
@@ -195,7 +226,7 @@ internal sealed class Supervisor : IHostedService
         if (request.Type == SiteType.Proxy)
         {
             site = new() { Id = id, Name = request.Name, PhysicalPath = "", ApplicationPool = "", Type = SiteType.Proxy, ForwardTo = request.ForwardTo.Trim(), ForwardAuthority = request.ForwardAuthority, Bindings = [request.Binding], AutoStart = request.StartImmediately };
-            _traffic.Forget(id);
+            _traffic.Forget(id); _requests.Forget(id);
             await ApplyAsync(config with { Sites = [.. config.Sites, site] }, $"Added site '{site.Name}'");
             return site;
         }
@@ -214,7 +245,7 @@ internal sealed class Supervisor : IHostedService
             site = site with { Type = SiteType.App, PhysicalPath = Path.Combine(_locations.Site(folder), "www"), Deployment = Clean(deployment) with { Folder = folder } };
         }
         var pool = new PoolConfig { Name = poolName, AutoStart = request.StartImmediately };
-        _traffic.Forget(id);
+        _traffic.Forget(id); _requests.Forget(id);
         await ApplyAsync(config with { Sites = [.. config.Sites, site], ApplicationPools = [.. config.ApplicationPools, pool] }, $"Added site '{site.Name}'");
         return site;
     }
@@ -265,7 +296,7 @@ internal sealed class Supervisor : IHostedService
             return;
         }
         var pool = FindPool(site.ApplicationPool);
-        var idle = pool.State is RunState.Stopped or RunState.Failed;
+        var idle = pool.State is RunState.Stopped or RunState.Failed or RunState.Sleeping;
         if (action != "stop" && idle) next = With(next, pool.Config with { AutoStart = true });
         await ApplyAsync(next, null);
         if (action != "stop" && idle) StartPool(pool);
@@ -281,6 +312,7 @@ internal sealed class Supervisor : IHostedService
             case "start": await ApplyAsync(With(config, pool.Config with { AutoStart = true }), null); StartPool(pool); break;
             case "stop": await ApplyAsync(With(config, pool.Config with { AutoStart = false }), null); pool.Stop(); break;
             case "recycle": pool.Recycle(); break;
+            case "sleep": pool.Sleep(); break;
             default: throw new ConfigException($"Unknown action '{action}'.");
         }
     });

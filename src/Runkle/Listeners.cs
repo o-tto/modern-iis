@@ -28,6 +28,8 @@ public sealed class Listeners(RequestDelegate handler, Certificates certificates
         // Let's Encrypt needs an answer on port 80, even when no site uses it.
         if (table.Challenges is { Count: > 0 } && wanted.All(w => w.Item2 != table.ChallengePort)) wanted.Add(("*", table.ChallengePort, false));
 
+        if (table.Status is { } status && wanted.All(w => w.Item2 != status.Port)) wanted.Add(("*", status.Port, false));
+
         var closing = _open.Where(l => !wanted.Contains(l.Key)).ToList();
         foreach (var listener in closing) _open.Remove(listener.Key);
         await Task.WhenAll(closing.Select(l => CloseAsync(l.Value)));

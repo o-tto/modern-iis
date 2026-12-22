@@ -33,6 +33,7 @@ public static partial class ConfigValidator
             foreach (var (name, value) in pool.Environment)
                 if (name.Length == 0 || name.Contains('=') || name.Contains('\0') || value is null || value.Contains('\0'))
                     errors.Add($"Application pool '{pool.Name}' has an invalid environment variable '{name}'.");
+            CheckPool(pool, errors);
         }
 
         var certificates = CheckCertificates(config, errors);
@@ -50,6 +51,7 @@ public static partial class ConfigValidator
             if (site.Id < 1 || !ids.Add(site.Id)) errors.Add($"Site '{site.Name}' needs a unique ID of 1 or higher.");
             if (!names.Add(site.Name)) errors.Add($"There are two sites named '{site.Name}'.");
             CheckTraffic(site, errors);
+            CheckFeatures(site, config, errors);
             if (site.Type == SiteType.Proxy) CheckForwarding(site, errors);
             else if (!Path.IsPathFullyQualified(site.PhysicalPath)) errors.Add($"The physical path of site '{site.Name}' must be a full path.");
             else if (site.Forwarding.MoreServers.Count > 0) errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to other servers. Use a path rule.");
@@ -58,7 +60,8 @@ public static partial class ConfigValidator
             if (site.Type == SiteType.Proxy) { }
             else if (!pools.Contains(site.ApplicationPool)) errors.Add($"Site '{site.Name}' uses application pool '{site.ApplicationPool}', which does not exist.");
             else if (!usedPools.Add(site.ApplicationPool)) errors.Add($"Application pool '{site.ApplicationPool}' is used by more than one site.");
-            if (site.Bindings.Count == 0) errors.Add($"Site '{site.Name}' needs at least one binding.");
+            // A site under a path of another one needs no address of its own.
+            if (site.Bindings.Count == 0 && !config.Sites.Any(s => s.PathRules.Any(r => r.SiteId == site.Id))) errors.Add($"Site '{site.Name}' needs at least one binding.");
             foreach (var binding in site.Bindings)
             {
                 CheckBinding(site, binding, certificates, errors);
@@ -68,6 +71,7 @@ public static partial class ConfigValidator
                     errors.Add($"The binding '{binding}' of site '{site.Name}' is already used by site '{bindings[binding.ToString()]}'.");
             }
         }
+        CheckServer(config, errors);
         return errors;
     }
 
@@ -86,7 +90,7 @@ public static partial class ConfigValidator
         {
             if (rule.Path.Length < 2 || rule.Path[0] != '/' || rule.Path[^1] == '/' || rule.Path.Contains("//") || rule.Path.Any(c => c <= ' ' || c is '?' or '#' or '*' or '%')) errors.Add($"Site '{site.Name}': '{rule.Path}' is not a path. Use something like /api.");
             if (!paths.Add(rule.Path)) errors.Add($"Site '{site.Name}' has two rules for {rule.Path}.");
-            if (!IsServer(rule.ForwardTo)) errors.Add($"Site '{site.Name}': the rule for {rule.Path} needs the address of a server, such as http://localhost:3000, without a path.");
+            if (rule.SiteId is not null ? rule.ForwardTo != "" : !IsServer(rule.ForwardTo)) errors.Add($"Site '{site.Name}': the rule for {rule.Path} needs the address of a server, such as http://localhost:3000, without a path.");
         }
         foreach (var (name, value) in site.ResponseHeaders.Concat(site.RequestHeaders))
             if (!HeaderPattern().IsMatch(name) || value is null || value.Any(c => c is < ' ' or > '~')) errors.Add($"Site '{site.Name}': the header '{name}' is not valid.");
