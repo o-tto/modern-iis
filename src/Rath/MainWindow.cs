@@ -486,7 +486,7 @@ public sealed class MainWindow : Window
         if (_location.Page == "deploylog" && rows.Count > 0) _list.ScrollIntoView(rows[^1], null); // follow a build while it runs
         _selectingInCode = false;
 
-        PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", $"{p.MemoryBytes / 1024 / 1024:N0} MB", _state.Account, p.Site, p.RecentFailures);
+        PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", $"{p.MemoryBytes / 1024 / 1024:N0} MB", p.Account, p.Site, p.RecentFailures);
         static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, CertificateRow c => c.Name, HistoryRow h => h.Id, DeploymentRow d => d.Id, _ => row };
     }
 

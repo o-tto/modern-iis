@@ -4,7 +4,8 @@ namespace ModernIIS.Hank;
 /// Starts one app for Karen and makes sure it never outlives her.
 /// On Linux this process gives up its rights and then becomes the app (exec).
 /// On Windows it stays next to the app, because a clean stop needs a shared console.
-/// Usage: Hank --name N --parent PID --dir D [--uid U --gid G] [--net-bind] -- program args...
+/// Usage: Hank --name N --parent PID --dir D [--uid U --gid G] [--net-bind] [--account A] [--own-input] -- program args...
+/// The last two are for Windows: the account to use, and that standard input is for the program and not for Hank.
 /// Variables for the app arrive as HANK_ENV_X. They may come from the app's own folder, so they
 /// must not influence this process: a DOTNET_STARTUP_HOOKS would otherwise run here as root.
 /// </summary>
@@ -27,22 +28,23 @@ internal static class Program
     }
 }
 
-internal sealed record Options(string Name, int Parent, string Directory, uint? Uid, uint? Gid, bool NetBind, string Program, string[] Arguments)
+internal sealed record Options(string Name, int Parent, string Directory, uint? Uid, uint? Gid, bool NetBind, string? Account, bool OwnInput, string Program, string[] Arguments)
 {
     public static Options Parse(string[] args)
     {
         var values = new Dictionary<string, string>();
-        var netBind = false;
+        bool netBind = false, ownInput = false;
         var i = 0;
         for (; i < args.Length && args[i] != "--"; i++)
         {
             if (args[i] == "--net-bind") netBind = true;
+            else if (args[i] == "--own-input") ownInput = true;
             else if (i + 1 < args.Length) values[args[i]] = args[++i];
         }
         if (i + 1 >= args.Length || !values.ContainsKey("--name") || !values.ContainsKey("--parent") || !values.ContainsKey("--dir"))
             throw new ArgumentException("Hank is started by Karen and is not meant to be run by hand.");
         uint? Number(string key) => values.TryGetValue(key, out var value) ? uint.Parse(value) : null;
-        return new(values["--name"], int.Parse(values["--parent"]), values["--dir"], Number("--uid"), Number("--gid"), netBind, args[i + 1], args[(i + 2)..]);
+        return new(values["--name"], int.Parse(values["--parent"]), values["--dir"], Number("--uid"), Number("--gid"), netBind, values.GetValueOrDefault("--account"), ownInput, args[i + 1], args[(i + 2)..]);
     }
 
     public static IEnumerable<KeyValuePair<string, string>> AppEnvironment()

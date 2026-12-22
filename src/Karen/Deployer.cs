@@ -84,7 +84,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
                 try
                 {
                     job.Cancel.CancelAfter(TimeLimit);
-                    PrepareFolders(folder);
+                    PrepareFolders(site);
                     foreach (var old in Directory.GetFiles(Home(folder), "*.log").OrderDescending().Skip(KeptRecords)) File.Delete(old);
                     await using var file = new StreamWriter(new FileStream(Path.Combine(Home(folder), NewId() + ".log"), FileMode.Create, FileAccess.Write, FileShare.Read | FileShare.Delete)) { AutoFlush = true, NewLine = "\n" };
                     void Log(string line) { lock (file) file.WriteLine($"{DateTime.Now:HH:mm:ss} {line}"); }
@@ -178,7 +178,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
             try
             {
                 return await supervisor.SwapAsync(site.Id, version.Kind, () => AshbyAsync(["install", Path.Combine(Release(folder, version.Id), version.Subfolder), Path.Combine(parent, "www"), Path.Combine(parent, "installed.json")],
-                    parent, supervisor.Accounts.App, BuildEnvironment(), log, (_, _) => { }, CancellationToken.None));
+                    parent, supervisor.Accounts.For(site.ApplicationPool), BuildEnvironment(), log, (_, _) => { }, CancellationToken.None));
             }
             catch (Exception e) when (e is DeploymentException or IOException or UnauthorizedAccessException) { return e.Message; }
         }
@@ -212,10 +212,11 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
 
     // ---- Accounts and environment ----
 
-    private void PrepareFolders(string folder)
+    private void PrepareFolders(SiteConfig site)
     {
+        var folder = site.Deployment!.Folder;
         const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, enter = UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-        var (build, app) = (supervisor.Accounts.Build, supervisor.Accounts.App);
+        var (build, app) = (supervisor.Accounts.Build, supervisor.Accounts.For(site.ApplicationPool));
         Create(Path.GetDirectoryName(Home(folder))!, owner | enter);
         Create(Home(folder), owner | enter);
         // Karen's own files stay out of the folder that a build can write to.
@@ -224,11 +225,19 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         Create(Path.Combine(Work(folder), "releases"), owner | UnixFileMode.GroupRead | UnixFileMode.GroupExecute, build?.Uid, app?.Gid);
         Create(Path.GetDirectoryName(locations.Site(folder))!, owner | enter);
         Create(locations.Site(folder), owner, app?.Uid, app?.Gid);
-        if (OperatingSystem.IsWindows() || build is null || Directory.Exists(locations.BuildProfile)) return;
-        Directory.CreateDirectory(locations.BuildProfile, owner);
+        if (OperatingSystem.IsWindows() && build is not null && app is not null)
+        {
+            // The folders above only let administrators and the server in.
+            InstalledService.GiveAccess(Work(folder), new(build.Identity), write: true);
+            InstalledService.GiveAccess(Path.Combine(Work(folder), "releases"), new(app.Identity), write: false);
+            InstalledService.GiveAccess(locations.Site(folder), new(app.Identity), write: true);
+        }
+        if (build is null || Directory.Exists(locations.BuildProfile)) return;
+        Create(locations.BuildProfile, owner);
         // This account owns nothing but its checkouts, and an administrator chose where they come from.
         var settings = Path.Combine(locations.BuildProfile, ".gitconfig");
         File.WriteAllText(settings, "[safe]\n\tdirectory = *\n");
+        if (OperatingSystem.IsWindows()) { InstalledService.GiveAccess(locations.BuildProfile, new(build.Identity), write: false); return; }
         Accounts.GiveTo(settings, build.Uid, build.Gid);
         Accounts.GiveTo(locations.BuildProfile, build.Uid, build.Gid);
 
@@ -250,11 +259,13 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         {
             // The build runs as the user who started Karen, with the tools and logins of that user.
             foreach (var (key, value) in mine) if (!new[] { "ASPNETCORE_", "DOTNET_", "MSBUILD", "MODERNIIS_" }.Any(p => key.StartsWith(p, StringComparison.OrdinalIgnoreCase))) environment[key] = value;
-            // Windows gives a service the search path from when the machine started, without tools that were installed later.
-            if (OperatingSystem.IsWindows())
-                environment["PATH"] = string.Join(';', new[] { environment.GetValueOrDefault("PATH", "") }.Concat(new[] { @"Git\cmd", "nodejs" }.Select(t => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), t)).Where(Directory.Exists)));
         }
-        else
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows gives a service the search path from when the machine started, without tools that were installed later.
+            environment["PATH"] = string.Join(';', new[] { Environment.GetEnvironmentVariable("PATH") ?? "" }.Concat(new[] { @"Git\cmd", "nodejs" }.Select(t => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), t)).Where(Directory.Exists)));
+        }
+        else if (supervisor.Accounts.Build is not null)
         {
             environment["HOME"] = locations.BuildProfile;
             environment["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -275,6 +286,7 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         environment["GIT_TERMINAL_PROMPT"] = "0";
         environment["GCM_INTERACTIVE"] = "never";
         List<(string Key, string Value)> settings = [("core.longpaths", "true")];
+        if (OperatingSystem.IsWindows() && supervisor.Accounts.Build is not null) environment["GIT_CONFIG_GLOBAL"] = Path.Combine(locations.BuildProfile, ".gitconfig");
         // In the environment and not on the command line, which every user of the machine can read.
         if (repository.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) && Token is { } token)
             settings.AddRange([("credential.helper", ""), ("http.https://github.com/.extraheader", "Authorization: Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + token)))]);

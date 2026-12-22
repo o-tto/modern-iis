@@ -52,6 +52,10 @@ internal sealed class ComponentsPage : ScrollViewer
         _rows.Children.Add(Row("server", "Modern IIS server", "Runs your sites in the background, and starts together with this computer.", status, button, run));
         foreach (var (tool, installed) in tools)
             _rows.Children.Add(Row("settings", tool.Name, tool.Purpose, installed ? "Installed" : "Not installed (optional)", installed ? null : "Install", () => InstallAsync(tool)));
+        if (!Setup.CanRemove) return;
+        var remove = Ui.DialogButton("Remove Modern IIS...", () => new RemoveWindow().Show());
+        (remove.HorizontalAlignment, remove.Margin, remove.IsEnabled) = (HorizontalAlignment.Left, new Thickness(6, 16), _busy is null);
+        _rows.Children.Add(remove);
     }
 
     private (string Status, string? Button, Func<Task> Run) Server()

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using ModernIIS.Becca;
 
 namespace ModernIIS.Rath;
 
@@ -16,7 +17,7 @@ internal sealed class RemoveWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var text = Ui.Text("The web server stops and is removed from this computer. Your sites and settings stay, so you can install it again later.");
+        var text = Ui.Text("The web server stops and is removed from this computer. Your sites and settings stay in " + Locations.ForService().Data + ", so you can install it again later.");
         var progress = new ProgressBar { IsIndeterminate = true, IsVisible = false, Height = 6 };
         var cancel = Ui.DialogButton("Cancel", Close);
         cancel.IsCancel = true;

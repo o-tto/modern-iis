@@ -39,6 +39,7 @@ jobs:
             version=("-p:Version=${TAG#v}")
           fi
           dotnet msbuild build/release.proj -p:Rid=${{ matrix.rid }} "${version[@]}" -nologo -v:m
+          dotnet build tests/SampleApp -c Release --nologo -v quiet
       - name: Install, crash, update and remove it (Windows)
         if: runner.os == 'Windows'
         run: bash build/check.sh

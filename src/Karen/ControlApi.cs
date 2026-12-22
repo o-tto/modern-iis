@@ -91,6 +91,7 @@ internal static class ControlApi
         });
         app.MapPost("/sites/{id:int}/{action}", (int id, string action) => supervisor.SiteActionAsync(id, action));
         app.MapPut("/pools/{name}", (string name, PoolConfig pool) => supervisor.UpdatePoolAsync(name, pool));
+        app.MapPost("/accounts", ([Microsoft.AspNetCore.Mvc.FromBody] string pool) => Results.Json(supervisor.AccountFor(pool)));
         app.MapPost("/pools/{name}/{action}", (string name, string action) => supervisor.PoolActionAsync(name, action));
         app.MapPost("/certificates", async (NewCertificate certificate) => Results.Json(await supervisor.AddCertificateAsync(certificate)));
         app.MapDelete("/certificates/{name}", (string name) => supervisor.RemoveCertificateAsync(name));

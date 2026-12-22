@@ -59,17 +59,21 @@ internal sealed class ChildProcess
     {
         var environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = OwnRuntime, ["DOTNET_EnableDiagnostics"] = "0" };
         if (!OperatingSystem.IsWindows()) return new(Launcher.Start(ThroughHank("Runkle", "/", Sibling("Runkle"), [], environment, account, netBind: account is not null)), viaHank: true);
+        // Hank only switches the account here: the proxy keeps talking to Karen itself.
+        if (account is not null) return new(Launcher.Start(ThroughHank("Runkle", AppContext.BaseDirectory, Sibling("Runkle"), [], environment, account, netBind: false, ownInput: true)), viaHank: false);
         var start = Redirected(new ProcessStartInfo(Sibling("Runkle")));
         foreach (var (key, value) in environment) start.Environment[key] = value;
         return new(Launcher.Start(start), viaHank: false);
     }
 
     private static ProcessStartInfo ThroughHank(string name, string directory, string program, IEnumerable<string> arguments,
-        IReadOnlyDictionary<string, string> environment, Account? account, bool netBind)
+        IReadOnlyDictionary<string, string> environment, Account? account, bool netBind, bool ownInput = false)
     {
         List<string> options = ["--name", name, "--parent", Environment.ProcessId.ToString(), "--dir", directory];
-        if (account is not null) options.AddRange(["--uid", account.Uid.ToString(), "--gid", account.Gid.ToString()]);
+        if (account is not null && OperatingSystem.IsWindows()) options.AddRange(["--account", account.Title]);
+        else if (account is not null) options.AddRange(["--uid", account.Uid.ToString(), "--gid", account.Gid.ToString()]);
         if (netBind) options.Add("--net-bind");
+        if (ownInput) options.Add("--own-input");
         var start = Redirected(new ProcessStartInfo(Sibling("Hank"), [.. options, "--", program, .. arguments]));
         if (!OperatingSystem.IsWindows()) start.Environment.Clear();
         start.Environment["DOTNET_ROOT"] = OwnRuntime;

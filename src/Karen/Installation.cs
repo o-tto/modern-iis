@@ -16,26 +16,34 @@ internal static class Installation
     {
         var to = Locations.ForService();
         var accounts = OperatingSystem.IsWindows() ? null : Accounts.Prepare();
-        if (OperatingSystem.IsWindows()) Protect(to.Data, InstalledService.WindowsAccount, new(manager));
+        if (OperatingSystem.IsWindows()) Protect(to.Data, new(manager));
         else Directory.CreateDirectory(to.Data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
 
         // It would hold the ports that the service needs. It is not started again, because the manager now uses the service.
         if (Directory.Exists(userData)) await StopAsync(Locations.At(userData));
-        if (Adopt(userData, to.Data))
+        var adopted = Adopt(userData, to.Data);
+        var sites = new ConfigStore(to.ConfigFile).Current.Sites;
+        if (adopted)
         {
             Console.WriteLine($"Copied the sites and settings from {userData}.");
-            if (!OperatingSystem.IsWindows()) GiveToAccounts(to.Data, accounts!);
+            if (!OperatingSystem.IsWindows()) GiveToAccounts(to, sites, accounts!);
         }
+        if (OperatingSystem.IsWindows())
+            foreach (var site in sites.Where(s => s.Deployment is not null && Directory.Exists(to.Site(s.Deployment.Folder))))
+                InstalledService.GiveAccess(to.Site(site.Deployment!.Folder), new SecurityIdentifier(SiteAccount.WindowsSid(site.ApplicationPool)), write: true);
 
-        foreach (var folder in new ConfigStore(to.ConfigFile).Current.Sites.Where(s => s.Type != SiteType.Proxy && s.Deployment is null).Select(s => s.PhysicalPath).Distinct())
+        foreach (var site in sites.Where(s => s.Type != SiteType.Proxy && s.Deployment is null))
         {
+            var folder = site.PhysicalPath;
+            // Windows needs no account for this, only its number.
+            var account = OperatingSystem.IsWindows() ? SiteAccount.WindowsSid(site.ApplicationPool) : accounts!.For(site.ApplicationPool)!.Identity;
             try
             {
-                if (!Directory.Exists(folder) || Path.GetPathRoot(folder) == folder || InstalledService.HasAccess(folder)) continue;
-                InstalledService.GiveAccess(folder);
-                Console.WriteLine($"Gave the service access to {folder}.");
+                if (!Directory.Exists(folder) || Path.GetPathRoot(folder) == folder || InstalledService.HasAccess(folder, account)) continue;
+                InstalledService.GiveAccess(folder, account);
+                Console.WriteLine($"Gave site '{site.Name}' access to {folder}.");
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.WriteLine($"The service has no access to {folder}: {e.Message}"); } // the manager shows this site as failed
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.WriteLine($"Site '{site.Name}' has no access to {folder}: {e.Message}"); } // the manager shows this site as failed
         }
     }
 
@@ -48,7 +56,7 @@ internal static class Installation
     }
 
     [SupportedOSPlatform("windows")]
-    private static void Protect(string data, SecurityIdentifier account, SecurityIdentifier manager)
+    private static void Protect(string data, SecurityIdentifier manager)
     {
         SecurityIdentifier system = new(WellKnownSidType.LocalSystemSid, null), administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
         var directory = new DirectoryInfo(data);
@@ -61,7 +69,7 @@ internal static class Installation
         var security = new DirectorySecurity();
         security.SetOwner(administrators);
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var (identity, rights) in new[] { (system, FileSystemRights.FullControl), (administrators, FileSystemRights.FullControl), (account, FileSystemRights.Modify), (manager, FileSystemRights.Modify) })
+        foreach (var (identity, rights) in new[] { (system, FileSystemRights.FullControl), (administrators, FileSystemRights.FullControl), (manager, FileSystemRights.ReadAndExecute) })
             security.AddAccessRule(new(identity, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         if (directory.Exists) directory.SetAccessControl(security);
         else directory.Create(security);
@@ -69,17 +77,27 @@ internal static class Installation
 
     /// <summary>The same owners as when the service had made these files itself; see Deployer.</summary>
     [UnsupportedOSPlatform("windows")]
-    private static void GiveToAccounts(string data, Accounts accounts)
+    private static void GiveToAccounts(Locations to, IReadOnlyList<SiteConfig> sites, Accounts accounts)
     {
+        var data = to.Data;
         const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         foreach (var name in new[] { "certificates", "history", "logs" }) if (Path.Combine(data, name) is var folder && Directory.Exists(folder)) File.SetUnixFileMode(folder, owner);
-        foreach (var site in Folders("sites")) { Execute("chown", "-hR", $"{accounts.App!.Uid}:{accounts.App.Gid}", site); File.SetUnixFileMode(site, owner); }
-        foreach (var work in Folders("deployments").Select(d => Path.Combine(d, "work")).Where(Directory.Exists))
+        // Of a site that was removed; nobody but root needs them.
+        foreach (var name in new[] { "sites", "deployments", "pools" }.Select(n => Path.Combine(data, n)).Where(Directory.Exists).SelectMany(Directory.GetDirectories)) File.SetUnixFileMode(name, owner);
+        foreach (var site in sites.Where(s => s.Type != SiteType.Proxy))
         {
-            Execute("chown", "-hR", $"{accounts.Build!.Uid}:{accounts.App!.Gid}", work);
-            Execute("chmod", "-R", "o-rwx", work);
+            var account = accounts.For(site.ApplicationPool)!;
+            var profile = to.PoolProfile(site.ApplicationPool);
+            if (Directory.Exists(profile)) Execute("chown", "-hR", $"{account.Uid}:{account.Gid}", profile);
+            if (site.Deployment is not { } deployment) continue;
+            if (Directory.Exists(to.Site(deployment.Folder))) Execute("chown", "-hR", $"{account.Uid}:{account.Gid}", to.Site(deployment.Folder));
+            var home = to.Deployments(deployment.Folder);
+            if (!Directory.Exists(Path.Combine(home, "work"))) continue;
+            File.SetUnixFileMode(home, owner | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+            Execute("chown", "-hR", $"{accounts.Build!.Uid}:{account.Gid}", Path.Combine(home, "work"));
+            Execute("chmod", "-R", "o-rwx", Path.Combine(home, "work"));
+            Execute("chmod", "o+x", Path.Combine(home, "work"));
         }
-        IEnumerable<string> Folders(string name) => Directory.Exists(Path.Combine(data, name)) ? Directory.GetDirectories(Path.Combine(data, name)) : [];
     }
 
     private static void Execute(string program, params string[] arguments)

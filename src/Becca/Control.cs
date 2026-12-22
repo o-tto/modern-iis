@@ -7,7 +7,7 @@ namespace ModernIIS.Becca;
 public enum RunState { Stopped, Starting, Started, Stopping, Failed }
 
 public sealed record ServerState(
-    string Machine, string Version, string Account, RunState Proxy, int? ProxyPid,
+    string Machine, string Version, RunState Proxy, int? ProxyPid,
     IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<string> TrustedProxies, bool HasGitHubToken, IReadOnlyList<ServerEvent> Events);
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
@@ -27,8 +27,9 @@ public sealed record StatisticsPoint(long Requests, double? Milliseconds);
 /// <param name="Start">When the first point begins; every next one is a step later.</param>
 public sealed record Statistics(DateTimeOffset Start, double StepSeconds, long Requests, double? Milliseconds, IReadOnlyList<StatisticsPoint> Points);
 
+/// <param name="Account">The user that the app runs as.</param>
 public sealed record PoolState(
-    PoolConfig Config, string Site, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem);
+    PoolConfig Config, string Site, string Account, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem);
 
 /// <param name="Problem">Why there is no certificate yet, or why it could not be renewed.</param>
 public sealed record CertificateState(CertificateConfig Config, string? IssuedBy, DateTimeOffset? Expires, string? Thumbprint, string? Problem);
@@ -82,6 +83,8 @@ public sealed class ControlClient : IDisposable
     public Task RemoveSiteAsync(int id) => Send<object>(HttpMethod.Delete, $"sites/{id}");
     public Task SiteActionAsync(int id, string action) => Send<object>(HttpMethod.Post, $"sites/{id}/{action}");
     public Task UpdatePoolAsync(PoolConfig pool) => Send<object>(HttpMethod.Put, $"pools/{Uri.EscapeDataString(pool.Name)}", pool);
+    /// <summary>The account that a site with this pool runs as, for permissions on its folder. Makes it when needed. Empty when sites have no own account.</summary>
+    public Task<string> GetAccountAsync(string pool) => Send<string>(HttpMethod.Post, "accounts", pool);
     public Task PoolActionAsync(string pool, string action) => Send<object>(HttpMethod.Post, $"pools/{Uri.EscapeDataString(pool)}/{action}");
     public Task<OutputLine[]> GetOutputAsync(string pool) => Send<OutputLine[]>(HttpMethod.Get, $"pools/{Uri.EscapeDataString(pool)}/output");
 

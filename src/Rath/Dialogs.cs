@@ -216,19 +216,19 @@ internal sealed class PathField : Grid
 
     public string Value => _path.Text?.Trim() ?? "";
 
-    /// <summary>The installed service has its own account, which cannot open the folders of a user by itself.</summary>
-    public async Task OfferAccessAsync()
+    /// <summary>Every site of the installed service has its own account, which cannot open the folders of a user by itself.</summary>
+    public async Task OfferAccessAsync(ControlClient control, string pool)
     {
         if (!Locations.UsesService || !Path.IsPathFullyQualified(Value) || Path.GetPathRoot(Value) == Value) return;
         try
         {
-            if (!Directory.Exists(Value) || InstalledService.HasAccess(Value)) return;
+            if (!Directory.Exists(Value) || await control.GetAccountAsync(pool) is not { Length: > 0 } account || InstalledService.HasAccess(Value, account)) return;
             var window = (Window)TopLevel.GetTopLevel(this)!;
-            if (await MessageDialog.AskAsync(window, window.Title!, $"Modern IIS runs under its own account, which cannot use {Value} yet. Give it access to this folder?"))
-                InstalledService.GiveAccess(Value);
+            if (await MessageDialog.AskAsync(window, window.Title!, $"This site runs as its own user, which cannot use {Value} yet. Give it access to this folder?"))
+                InstalledService.GiveAccess(Value, account);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Principal.IdentityNotMappedException)
-        { throw new ConfigException($"The service could not get access to {Value}: {e.Message}"); }
+        { throw new ConfigException($"The site could not get access to {Value}: {e.Message}"); }
     }
 
     private async Task BrowseAsync()
@@ -360,6 +360,7 @@ internal sealed class AddWebsiteDialog : Dialog
     private readonly RepositoryFields _repository = new(new() { Repository = "" });
     private readonly ForwardFields _forward = new("", "");
     private readonly ControlClient _control;
+    private readonly ServerState _state;
     private readonly TextBox _name = new() { Width = 220 };
     private readonly TextBox _pool = new() { Width = 220, IsEnabled = false };
     private readonly PathField _path = new("");
@@ -371,7 +372,7 @@ internal sealed class AddWebsiteDialog : Dialog
 
     public AddWebsiteDialog(ControlClient control, ServerState state) : base("Add Website", 480)
     {
-        _control = control;
+        (_control, _state) = (control, state);
         _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
         var folder = Ui.Column(6, Ui.Labeled("Physical path:", _path), Ui.Labeled("Type:", _type));
@@ -398,7 +399,7 @@ internal sealed class AddWebsiteDialog : Dialog
         // Before the binding, which can make a certificate.
         if (_source.SelectedIndex == 1 && _repository.Value.Repository == "") throw new ConfigException("Enter the repository, for example owner/name.");
         if (_source.SelectedIndex == 2 && _forward.Target == "") throw new ConfigException("Enter the address of the other server, such as http://10.8.0.2:8080.");
-        if (_source.SelectedIndex == 0) await _path.OfferAccessAsync();
+        if (_source.SelectedIndex == 0) await _path.OfferAccessAsync(_control, PoolConfig.NameFor(name, _state.Pools.Select(p => p.Config.Name)));
         var binding = await _binding.ReadAsync();
         Result = await _control.AddSiteAsync(_source.SelectedIndex switch
         {
@@ -442,7 +443,7 @@ internal sealed class BasicSettingsDialog : Dialog
 
     protected override async Task SaveAsync()
     {
-        if (_forward is null && _site.Deployment is null) await _path.OfferAccessAsync();
+        if (_forward is null && _site.Deployment is null) await _path.OfferAccessAsync(_control, _site.ApplicationPool);
         Result = await _control.UpdateSiteAsync(Changed());
     }
 

@@ -21,10 +21,24 @@ site() {
 }
 mkdir -p "$data" "$www"
 echo 'It works' > "$www/index.html"
+# Two real apps, to see what they may do.
+apps=$www-apps
+for app in shop blog; do mkdir -p "$apps/$app"; cp -r tests/SampleApp/bin/Release/net10.0/. "$apps/$app"; echo secret > "$apps/$app/secret.txt"; done
 # Closed to everybody else, as in a real home folder.
-if [ "${OS:-}" = Windows_NT ]; then icacls "$(cygpath -w "$www")" //inheritance:r //grant "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" >/dev/null; else chmod 700 "$www"; fi
+for folder in "$www" "$apps"; do
+  if [ "${OS:-}" = Windows_NT ]; then icacls "$(cygpath -w "$folder")" //inheritance:r //grant "$USERNAME:(OI)(CI)F" "SYSTEM:(OI)(CI)F" >/dev/null; else chmod 700 "$folder"; fi
+done
+# And one that is built from its source, in a place where the account for builds can read it.
+if [ "${OS:-}" = Windows_NT ]; then repository=C:/modern-iis-check.git; else repository=/srv/modern-iis-check.git; fi
+source=$(mktemp -d); cp tests/SampleApp/*.cs tests/SampleApp/*.csproj Directory.Build.props "$source"
+git -C "$source" init -q; git -C "$source" add .; git -C "$source" -c user.name=check -c user.email=check@example.com commit -qm check; git clone -q --bare "$source" "$repository"
 cat > "$data/modern-iis.json" <<JSON
-{ "sites": [{ "id": 1, "name": "check", "physicalPath": "$www", "applicationPool": "check", "type": "static", "bindings": [{ "port": 8024 }] }], "applicationPools": [{ "name": "check" }] }
+{ "sites": [
+    { "id": 1, "name": "check", "physicalPath": "$www", "applicationPool": "check", "type": "static", "bindings": [{ "port": 8024 }] },
+    { "id": 2, "name": "shop", "physicalPath": "$apps/shop", "applicationPool": "shop", "bindings": [{ "port": 8025 }] },
+    { "id": 3, "name": "blog", "physicalPath": "$apps/blog", "applicationPool": "blog", "bindings": [{ "port": 8026 }] },
+    { "id": 4, "name": "built", "physicalPath": "$installed/sites/built/www", "applicationPool": "built", "bindings": [{ "port": 8027 }], "deployment": { "repository": "$repository", "folder": "built" } } ],
+  "applicationPools": [{ "name": "check" }, { "name": "shop" }, { "name": "blog" }, { "name": "built" }] }
 JSON
 
 setup() { "$program" --setup install "$user" "$data" --yes; }
@@ -32,6 +46,38 @@ refuses() { if setup; then echo "This should have been refused: $1"; exit 1; fi;
 settings=$installed/modern-iis.json
 
 setup; site "installed, with the site of the user"
+
+ask() { curl -s --max-time 60 -G "http://127.0.0.1:$1/$2" "${@:4}" | grep -q "^$3" || { echo "Not as it should be: $*"; curl -s -G "http://127.0.0.1:$1/$2" "${@:4}"; cat "$installed"/logs/*.log; exit 1; }; echo "ok: site $1, $2 ${*:4} -> $3"; }
+path() { echo --data-urlencode "path=$1"; }
+echo "The sites run as $(curl -s http://127.0.0.1:8025/user) and $(curl -s http://127.0.0.1:8026/user)."
+[ "$(curl -s http://127.0.0.1:8025/user)" != "$(curl -s http://127.0.0.1:8026/user)" ]
+ask 8025 works yes
+ask 8025 write yes $(path "$apps/shop/data.txt")
+ask 8025 read yes $(path "$apps/shop/secret.txt")
+ask 8025 read no $(path "$apps/blog/secret.txt")
+ask 8025 write no $(path "$apps/blog/data.txt")
+ask 8025 read no $(path "$installed/certificates")
+ask 8025 read no $(path "$installed/logs")
+ask 8025 write no $(path "$installed/modern-iis.json")
+if [ "${OS:-}" = Windows_NT ]; then
+  ask 8025 read no $(path "$installed/modern-iis.json")
+  pipe=$(powershell -NoProfile -Command "[IO.Directory]::GetFiles('\\\\.\\pipe\\') | Where-Object { \$_ -like '*ModernIIS.Karen*' } | Select-Object -First 1 | Split-Path -Leaf" | tr -d '\r')
+  [ -n "$pipe" ]; ask 8025 pipe no --data-urlencode "name=$pipe"
+  powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'ModernIIS%' or Name='dotnet.exe'\" | ForEach-Object { \$o = Invoke-CimMethod \$_ -MethodName GetOwner; \$_.Name + ' runs as ' + \$o.Domain + '\\' + \$o.User }" | tee owners.txt
+  grep -q 'Runkle.exe runs as Modern IIS' owners.txt
+else
+  ps -eo user:32,args | grep -E 'Karen|Runkle|Hank' | grep -v grep
+fi
+
+version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
+if [ "${OS:-}" = Windows_NT ]; then
+  powershell -NoProfile -Command "\$p = New-Object IO.Pipes.NamedPipeClientStream '.', '$pipe'; \$p.Connect(5000); \$b = [Text.Encoding]::ASCII.GetBytes(\"POST /sites/4/deploy HTTP/1.1\`r\`nHost: karen\`r\`nModernIIS-Version: $version\`r\`nContent-Length: 0\`r\`nConnection: close\`r\`n\`r\`n\"); \$p.Write(\$b, 0, \$b.Length); (New-Object IO.StreamReader \$p).ReadToEnd()" | head -1
+else curl -fsS -X POST -H "ModernIIS-Version: $version" --unix-socket /run/modern-iis/karen.sock http://karen/sites/4/deploy; fi
+for _ in $(seq 1 180); do curl -fs --max-time 3 http://127.0.0.1:8027/user >/dev/null && break; sleep 1; done
+curl -fs --max-time 5 http://127.0.0.1:8027/user || { cat "$installed"/logs/*.log "$installed"/deployments/built/*.log; exit 1; }
+echo; echo "ok: built from its source, and running"
+ask 8027 read no $(path "$apps/shop/secret.txt")
+ask 8025 read no $(path "$installed/sites/built/www")
 crash; sleep 1; site "back after a crash"
 
 cp "$settings" before.json
@@ -54,4 +100,8 @@ if curl -fs --max-time 3 http://127.0.0.1:8024/ >/dev/null; then echo "The serve
 cmp "$settings" before.json; echo "ok: removed, settings kept"
 setup; site "installed again, with the same settings"
 cmp "$settings" before.json
-"$program" --setup remove
+if [ "${OS:-}" = Windows_NT ]; then
+  [ -f "$PROGRAMFILES/Modern IIS/uninstall.cmd" ]; "$PROGRAMFILES/Modern IIS/ModernIIS.exe" --uninstall --yes
+else /opt/modern-iis/uninstall.sh --yes; fi
+if curl -fs --max-time 3 http://127.0.0.1:8024/ >/dev/null; then echo "The server still runs."; exit 1; fi
+cmp "$settings" before.json; echo "ok: the uninstaller works, settings kept"

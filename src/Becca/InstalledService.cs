@@ -5,10 +5,10 @@ using System.Security.Principal;
 
 namespace ModernIIS.Becca;
 
-/// <summary>Modern IIS as it is installed: a background service with an account that cannot open the files of users by itself.</summary>
+/// <summary>Modern IIS as it is installed: a background service, where every site has an account that cannot open the files of users by itself.</summary>
 public static class InstalledService
 {
-    public const string WindowsName = "ModernIIS", LinuxName = "modern-iis", LinuxAccount = "modern-iis-app";
+    public const string WindowsName = "ModernIIS", LinuxName = "modern-iis";
     public const string UnitFile = $"/etc/systemd/system/{LinuxName}.service";
 
     /// <summary>Looks in places that only an administrator can change, so nobody else can lead the manager to another server.</summary>
@@ -22,41 +22,38 @@ public static class InstalledService
         }
     }
 
-    /// <summary>Only known to Windows while the service is installed.</summary>
-    [SupportedOSPlatform("windows")]
-    public static SecurityIdentifier WindowsAccount => (SecurityIdentifier)new NTAccount("NT SERVICE", WindowsName).Translate(typeof(SecurityIdentifier));
+    /// <param name="account">The SID on Windows, the name on Linux.</param>
+    public static bool HasAccess(string folder, string account) => OperatingSystem.IsWindows() ? HasAccess(folder, new SecurityIdentifier(account)) : LinuxHasAccess(folder, account);
 
-    public static bool HasAccess(string folder) => OperatingSystem.IsWindows() ? HasAccess(folder, WindowsAccount) : LinuxHasAccess(folder);
-
-    public static void GiveAccess(string folder)
+    public static void GiveAccess(string folder, string account)
     {
-        if (OperatingSystem.IsWindows()) GiveAccess(folder, WindowsAccount);
-        else LinuxGiveAccess(folder);
+        if (OperatingSystem.IsWindows()) GiveAccess(folder, new SecurityIdentifier(account), HoldsApp(folder));
+        else LinuxGiveAccess(folder, account);
     }
 
     /// <summary>Apps may write in their own folder, for example a database. Static files only have to be read.</summary>
     private static bool HoldsApp(string folder) => Directory.EnumerateFiles(folder, "*.runtimeconfig.json").Any();
 
     [SupportedOSPlatform("windows")]
-    private static FileSystemRights RightsFor(string folder) => HoldsApp(folder) ? FileSystemRights.Modify : FileSystemRights.ReadAndExecute;
+    private static FileSystemRights Rights(bool write) => write ? FileSystemRights.Modify : FileSystemRights.ReadAndExecute;
 
     /// <summary>Whether the account can use the folder of a site, by itself or as one of the users of this machine.</summary>
     [SupportedOSPlatform("windows")]
     public static bool HasAccess(string folder, SecurityIdentifier account)
     {
         SecurityIdentifier[] identities = [account, new(WellKnownSidType.BuiltinUsersSid, null), new(WellKnownSidType.AuthenticatedUserSid, null), new(WellKnownSidType.WorldSid, null)];
-        var needed = RightsFor(folder);
+        var needed = Rights(HoldsApp(folder));
         return new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access).GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
             .Any(r => r.AccessControlType == AccessControlType.Allow && identities.Contains(r.IdentityReference) && (r.FileSystemRights & needed) == needed
                 && r.InheritanceFlags == (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit));
     }
 
     [SupportedOSPlatform("windows")]
-    public static void GiveAccess(string folder, SecurityIdentifier account)
+    public static void GiveAccess(string folder, SecurityIdentifier account, bool write)
     {
         var directory = new DirectoryInfo(folder);
         var security = directory.GetAccessControl(AccessControlSections.Access);
-        security.AddAccessRule(new(account, RightsFor(folder), InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        security.AddAccessRule(new(account, Rights(write), InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         directory.SetAccessControl(security);
     }
 
@@ -66,16 +63,16 @@ public static class InstalledService
     }
 
     [UnsupportedOSPlatform("windows")]
-    private static bool LinuxHasAccess(string folder)
+    private static bool LinuxHasAccess(string folder, string account)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
         const UnixFileMode read = UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
         var open = (File.GetUnixFileMode(folder) & read) == read && !HoldsApp(folder);
-        return (open || Acl(folder).Contains($"user:{LinuxAccount}:r")) && FoldersAbove(folder).All(CanPass);
+        return (open || Acl(folder).Contains($"user:{account}:r")) && FoldersAbove(folder).All(f => CanPass(f, account));
     }
 
     [UnsupportedOSPlatform("windows")]
-    private static bool CanPass(string folder) => (File.GetUnixFileMode(folder) & UnixFileMode.OtherExecute) != 0 || Acl(folder).Split('\n').Any(l => l.StartsWith($"user:{LinuxAccount}:", StringComparison.Ordinal) && l.Contains('x'));
+    private static bool CanPass(string folder, string account) => (File.GetUnixFileMode(folder) & UnixFileMode.OtherExecute) != 0 || Acl(folder).Split('\n').Any(l => l.StartsWith($"user:{account}:", StringComparison.Ordinal) && l.Contains('x'));
 
     private static string Acl(string path)
     {
@@ -85,11 +82,11 @@ public static class InstalledService
 
     /// <summary>With access lists, so that the folder stays closed to everybody else.</summary>
     [UnsupportedOSPlatform("windows")]
-    private static void LinuxGiveAccess(string folder)
+    private static void LinuxGiveAccess(string folder, string account)
     {
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        foreach (var above in FoldersAbove(folder).Where(f => !CanPass(f))) Run("setfacl", "-m", $"u:{LinuxAccount}:x", "--", above);
-        var rule = $"u:{LinuxAccount}:{(HoldsApp(folder) ? "rwX" : "rX")}";
+        foreach (var above in FoldersAbove(folder).Where(f => !CanPass(f, account))) Run("setfacl", "-m", $"u:{account}:x", "--", above);
+        var rule = $"u:{account}:{(HoldsApp(folder) ? "rwX" : "rX")}";
         Run("setfacl", "-R", "-m", $"{rule},d:{rule}", "--", folder); // "d" also covers the files of a next version
     }
 

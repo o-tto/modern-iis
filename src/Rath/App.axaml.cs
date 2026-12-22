@@ -26,6 +26,9 @@ internal static class Program
         {
             case ["--setup", ..]: return Setup.RunAsync(args[1..]).GetAwaiter().GetResult();
             case ["--install"] or ["--install", "--yes"]: return Setup.InstallFromTerminalAsync(yes: args.Length > 1).GetAwaiter().GetResult();
+            case ["--uninstall", "--yes"]: return Setup.RemoveFromTerminalAsync(yes: true).GetAwaiter().GetResult();
+            case ["--uninstall"] when !OperatingSystem.IsWindows() && !new[] { "DISPLAY", "WAYLAND_DISPLAY" }.Any(v => Environment.GetEnvironmentVariable(v) is { Length: > 0 }):
+                return Setup.RemoveFromTerminalAsync(yes: false).GetAwaiter().GetResult();
             // An old download that is opened again. The installed manager knows more than this one.
             case [] when Setup.IsOutdated: Setup.OpenInstalled(); return 0;
             default: return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);

@@ -5,10 +5,29 @@ if (Environment.GetEnvironmentVariable("CRASH_AT_START") == "1")
     return 7;
 }
 
-var app = WebApplication.CreateBuilder(args).Build();
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddDataProtection();
+var app = builder.Build();
 app.MapGet("/", (HttpContext c) => $"Hello from process {Environment.ProcessId}. You asked for {c.Request.Scheme}://{c.Request.Host}{c.Request.Path} from {c.Connection.RemoteIpAddress}.");
 app.MapGet("/pid", () => Environment.ProcessId);
 app.MapGet("/user", () => Environment.UserName);
+// For build/check.sh: what this app may do on the machine.
+app.MapGet("/read", (string path) => { try { return Directory.Exists(path) ? $"yes: {Directory.GetFileSystemEntries(path).Length}" : $"yes: {File.ReadAllBytes(path).Length}"; } catch (Exception e) { return "no: " + e.GetType().Name; } });
+app.MapGet("/write", (string path) => { try { File.WriteAllText(path, "written"); return "yes"; } catch (Exception e) { return "no: " + e.GetType().Name; } });
+app.MapGet("/works", async () =>
+{
+    // What ordinary apps do: temporary files, keys for login cookies, certificates and https to others.
+    File.Delete(Path.GetTempFileName());
+    var protector = app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("check");
+    _ = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(protector, Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Protect(protector, "x"));
+    using var http = new HttpClient();
+    return $"yes: {(int)(await http.GetAsync("https://github.com/")).StatusCode}";
+});
+app.MapGet("/pipe", async (string name) =>
+{
+    try { using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut); await pipe.ConnectAsync(2000); return "yes"; }
+    catch (Exception e) { return "no: " + e.GetType().Name; }
+});
 app.MapGet("/home", () => Environment.GetEnvironmentVariable("HOME"));
 app.MapGet("/env/{name}", (string name) => Environment.GetEnvironmentVariable(name) ?? "(not set)");
 app.MapGet("/seen", (HttpContext c) => new { Host = c.Request.Host.Value, Client = c.Connection.RemoteIpAddress?.ToString(), c.Request.Scheme });

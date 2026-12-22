@@ -82,7 +82,7 @@ internal sealed class Supervisor : IHostedService
     {
         var config = _store.Current;
         return new(
-            Environment.MachineName, typeof(Supervisor).Assembly.GetName().Version!.ToString(3), Accounts.AppName, _proxy.State, _proxy.Pid,
+            Environment.MachineName, typeof(Supervisor).Assembly.GetName().Version!.ToString(3), _proxy.State, _proxy.Pid,
             [.. config.Sites.Select(s => new SiteState(s, s.AutoStart ? RunState.Started : RunState.Stopped, ProblemOf(s), s.Deployment is { } d ? _deployer.Describe(d.Folder) : null))],
             [.. config.Sites.Select(s => _pools.GetValueOrDefault(s.ApplicationPool)?.Describe()).OfType<PoolState>()],
             [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent());
@@ -192,9 +192,7 @@ internal sealed class Supervisor : IHostedService
             await ApplyAsync(config with { Sites = [.. config.Sites, site] }, $"Added site '{site.Name}'");
             return site;
         }
-        // A renamed site keeps its old pool, so the obvious pool name can be taken.
-        var poolName = request.Name;
-        for (var i = 2; config.ApplicationPools.Any(p => p.Name.Equals(poolName, StringComparison.OrdinalIgnoreCase)); i++) poolName = $"{request.Name} {i}";
+        var poolName = PoolConfig.NameFor(request.Name, config.ApplicationPools.Select(p => p.Name));
         site = new SiteConfig
         {
             Id = id,
@@ -285,6 +283,12 @@ internal sealed class Supervisor : IHostedService
         var old = FindPool(name).Config;
         return ApplyAsync(With(config, pool with { Name = old.Name, AutoStart = old.AutoStart }), $"Changed application pool '{old.Name}'");
     });
+
+    public string AccountFor(string pool)
+    {
+        ConfigValidator.ThrowIfInvalid(new() { ApplicationPools = [new() { Name = pool }] });
+        return Accounts.For(pool)?.Identity ?? "";
+    }
 
     public Task UpdateTrustedProxiesAsync(IReadOnlyList<string> addresses) => ChangeAsync(config =>
         ApplyAsync(config with { TrustedProxies = [.. addresses.Select(a => a.Trim()).Where(a => a != "").Distinct()] }, "Changed the trusted proxies"));
@@ -393,7 +397,7 @@ internal sealed class Supervisor : IHostedService
         var path = _locations.PoolProfile(pool);
         if (OperatingSystem.IsWindows() || Directory.Exists(path)) return path;
         Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        if (Accounts.App is { } account) Accounts.GiveTo(path, account.Uid, account.Gid);
+        if (Accounts.For(pool) is { } account) Accounts.GiveTo(path, account.Uid, account.Gid);
         return path;
     }
 }

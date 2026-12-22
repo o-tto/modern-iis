@@ -71,7 +71,7 @@ internal sealed class Pool
         var process = _current;
         int failures;
         lock (_failures) failures = _failures.Count;
-        return new(Config, Site.Name, State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
+        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config.Name), State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
     }
 
     private async Task RunAsync()
@@ -213,7 +213,7 @@ internal sealed class Pool
         {
             var command = AppLocator.Find(Site);
             port = FreePort();
-            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.App);
+            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.For(Config.Name));
         }
         catch (Exception e)
         {
@@ -307,12 +307,13 @@ internal sealed class Pool
     private Dictionary<string, string> BuildEnvironment(AppCommand command, int port)
     {
         var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        if (OperatingSystem.IsWindows())
+        // With an own account, Hank starts from the variables of that account.
+        if (OperatingSystem.IsWindows() && _supervisor.Accounts.For(Config.Name) is null)
         {
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) environment[(string)entry.Key] = (string?)entry.Value ?? "";
             foreach (var name in environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)).ToList()) environment.Remove(name);
         }
-        else
+        else if (!OperatingSystem.IsWindows())
         {
             // A private home folder keeps things like login cookie keys across restarts.
             var home = _supervisor.PrepareProfile(Config.Name);

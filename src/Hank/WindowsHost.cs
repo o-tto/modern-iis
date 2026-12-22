@@ -20,15 +20,29 @@ internal static class WindowsHost
 
         SetConsoleCtrlHandler(0, false); // the app must notice Ctrl+C even if this process was told to ignore it
 
+        if (options.Account is { } account) return WindowsAccount.Run(options, account, () => Listen(options));
+
         var start = new ProcessStartInfo(options.Program, options.Arguments) { WorkingDirectory = options.Directory, UseShellExecute = false, RedirectStandardInput = true };
         start.Environment.Clear();
         foreach (var (name, value) in Options.AppEnvironment()) start.Environment[name] = value;
         using var app = Process.Start(start)!;
         app.StandardInput.Close();
-        Console.Out.WriteLine($"HANK-PID {app.Id}");
-        Console.Out.Flush();
+        Tell(app.Id);
+        Listen(options);
+        app.WaitForExit();
+        return app.ExitCode;
+    }
 
+    public static void Tell(int pid)
+    {
+        Console.Out.WriteLine($"HANK-PID {pid}");
+        Console.Out.Flush();
+    }
+
+    private static void Listen(Options options)
+    {
         SetConsoleCtrlHandler(0, true);
+        if (options.OwnInput) return;
         new Thread(() =>
         {
             // "stop" asks for a clean stop. End of input means Karen is gone.
@@ -36,9 +50,6 @@ internal static class WindowsHost
             else Environment.Exit(125);
             if (Console.In.ReadLine() is null) Environment.Exit(125);
         }) { IsBackground = true }.Start();
-
-        app.WaitForExit();
-        return app.ExitCode;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -20,8 +20,10 @@ internal static class Setup
     private const string DesktopFile = "/usr/share/applications/modern-iis.desktop";
     private static readonly bool Windows = OperatingSystem.IsWindows();
     private static readonly string Folder = Windows ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Modern IIS") : "/opt/modern-iis";
-    private static readonly string[] Parts = ["server", "runtime", ProgramName, "version.txt"];
+    private static readonly string[] Parts = ["server", "runtime", ProgramName, Uninstaller, "version.txt"];
     private static string ProgramName => Windows ? Program + ".exe" : Program;
+    /// <summary>For people who look in the folder. It only starts the program with the question.</summary>
+    private static string Uninstaller => Windows ? "uninstall.cmd" : "uninstall.sh";
     private static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Modern IIS Manager.lnk");
     /// <summary>Tells the window what went wrong; a program with administrator rights cannot print to it on Windows.</summary>
     private static string ProblemFile => Path.Combine(Folder, "setup-problem.txt");
@@ -111,6 +113,26 @@ internal static class Setup
                 return await RunAsync(arguments[1..]);
             }
             using var process = Process.Start(new ProcessStartInfo("sudo", ["--", Environment.ProcessPath!, .. arguments]) { UseShellExecute = false })!;
+            await process.WaitForExitAsync();
+            return process.ExitCode;
+        }
+        catch (Exception e) when (e is SetupException or System.ComponentModel.Win32Exception) { Console.Error.WriteLine(e.Message); return 1; }
+    }
+
+    /// <summary>For uninstall.sh on a computer without a desktop, and for "--uninstall --yes".</summary>
+    public static async Task<int> RemoveFromTerminalAsync(bool yes)
+    {
+        try
+        {
+            if (!CanRemove) throw new SetupException("Modern IIS is not installed.");
+            if (!yes)
+            {
+                Console.Write($"This stops the web server and removes it from this computer.\nYour sites and settings stay in {Locations.ForService().Data}.\n\nContinue? [y/N] ");
+                if (Console.ReadLine()?.Trim().ToLowerInvariant() is not ("y" or "yes")) return Canceled;
+            }
+            if (Environment.IsPrivilegedProcess) return await RunAsync(["remove"]);
+            if (Windows) { await RemoveAsync(); return 0; }
+            using var process = Process.Start(new ProcessStartInfo("sudo", ["--", Environment.ProcessPath!, "--setup", "remove"]) { UseShellExecute = false })!;
             await process.WaitForExitAsync();
             return process.ExitCode;
         }
@@ -281,13 +303,15 @@ internal static class Setup
         ZipFile.ExtractToDirectory(payload, folder);
         File.Copy(Environment.ProcessPath!, Path.Combine(folder, ProgramName));
         File.WriteAllText(Path.Combine(folder, "version.txt"), $"{Release.Own}\n{OwnBuild}");
+        File.WriteAllText(Path.Combine(folder, Uninstaller), Windows ? $"@start \"\" \"%~dp0{ProgramName}\" --uninstall\r\n"
+            : $"#!/bin/sh\nexec \"$(dirname \"$(readlink -f \"$0\")\")/{ProgramName}\" --uninstall \"$@\"\n");
         if (OperatingSystem.IsWindows()) return;
         // The package can be made on Windows, which does not know which files are programs.
         const UnixFileMode read = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
         const UnixFileMode run = read | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
         foreach (var directory in Directory.EnumerateDirectories(folder, "*", SearchOption.AllDirectories).Append(folder).Append(Folder)) File.SetUnixFileMode(directory, run);
         foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
-            File.SetUnixFileMode(file, Path.GetFileName(file) is Program or "dotnet" or "createdump" || Path.GetFileName(file).StartsWith("ModernIIS.", StringComparison.Ordinal) && !file.EndsWith(".dll", StringComparison.Ordinal) && !file.EndsWith(".json", StringComparison.Ordinal) ? run : read);
+            File.SetUnixFileMode(file, Path.GetFileName(file) is Program or "uninstall.sh" or "dotnet" or "createdump" || Path.GetFileName(file).StartsWith("ModernIIS.", StringComparison.Ordinal) && !file.EndsWith(".dll", StringComparison.Ordinal) && !file.EndsWith(".json", StringComparison.Ordinal) ? run : read);
     }
 
     /// <summary>Moves the parts one by one, because Windows can rename a program that is open but not the folder around it.</summary>
@@ -324,13 +348,11 @@ internal static class Setup
             var command = $"\"{karen}.exe\" --service {new SecurityIdentifier(user)}";
             const string name = InstalledService.WindowsName;
             if (!InstalledService.IsInstalled) Sc("create", name, "binPath=", command, "start=", "auto", "DisplayName=", "Modern IIS");
-            // An account that Windows makes for this service alone. It has no password.
-            Sc("config", name, "binPath=", command, "start=", "auto", "obj=", @"NT SERVICE\" + name);
+            // Like the part of IIS that starts the sites. Only with this account can it give every site an account of its own; the sites and the proxy never run with it.
+            Sc("config", name, "binPath=", command, "start=", "auto", "obj=", "LocalSystem");
             Sc("description", name, "Runs the websites of Modern IIS.");
             Sc("failure", name, "reset=", "86400", "actions=", "restart/1000/restart/5000/restart/10000");
             Sc("failureflag", name, "1");
-            // The service can do without the rights that would let an app take over the machine.
-            Sc("privs", name, "SeChangeNotifyPrivilege");
             // As Windows makes it, plus starting and stopping for the user who installs.
             Sc("sdset", name, "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" + $"(A;;CCLCSWRPWPLOCRRC;;;{user})");
             return;
@@ -448,8 +470,9 @@ internal static class Setup
             var path = Path.Combine(Folder, part);
             if (Directory.Exists(path)) TryDelete(path);
             else if (File.Exists(path) && !Windows) File.Delete(path);
-            // This program itself is still open, so Windows removes it at the next start.
-            else if (File.Exists(path)) try { File.Delete(path); } catch (UnauthorizedAccessException) { MoveFileExW(path, null, 4); }
+            // This program itself is still open, so Windows removes it at the next start. Under another name, or it would take a new installation with it.
+            else if (File.Exists(path)) try { File.Delete(path); }
+                catch (UnauthorizedAccessException) { var rest = Path.Combine(Folder, $"old-{Guid.NewGuid():N}.exe"); File.Move(path, rest); MoveFileExW(rest, null, 4); }
         }
         if (!Directory.EnumerateFileSystemEntries(Folder).Any()) Directory.Delete(Folder);
         else if (Windows) MoveFileExW(Folder, null, 4);

@@ -132,6 +132,15 @@ public sealed record PoolConfig
     public int RapidFailMinutes { get; init; } = 5;
     public int StartupTimeLimitSeconds { get; init; } = 120;
     public int ShutdownTimeLimitSeconds { get; init; } = 30;
+
+    /// <summary>A renamed site keeps its old pool, so the obvious pool name can be taken.</summary>
+    public static string NameFor(string site, IEnumerable<string> taken)
+    {
+        var names = taken.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = site;
+        for (var i = 2; names.Contains(name); i++) name = $"{site} {i}";
+        return name;
+    }
 }
 
 /// <summary>Local certificates are made on this machine and only trusted where you install its authority.</summary>

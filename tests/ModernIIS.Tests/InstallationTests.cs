@@ -63,9 +63,29 @@ public sealed class InstallationTests : IDisposable
         directory.SetAccessControl(security);
 
         Assert.False(InstalledService.HasAccess(folder, account));
-        InstalledService.GiveAccess(folder, account);
+        InstalledService.GiveAccess(folder, account.Value);
         Assert.True(InstalledService.HasAccess(folder, account));
         var rule = directory.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Single(r => r.IdentityReference == account);
         Assert.Equal(expected, rule.FileSystemRights & ~FileSystemRights.Synchronize);
     }
+}
+
+public sealed class SiteAccountTests
+{
+    [Fact]
+    public void Accounts_never_change_because_folders_remember_them()
+    {
+        Assert.Equal(SiteAccount.WindowsSid("Shop"), SiteAccount.WindowsSid("shop"));
+        Assert.NotEqual(SiteAccount.WindowsSid("Shop"), SiteAccount.WindowsSid("Shop 2"));
+        Assert.Equal("S-1-5-104-3838362261-2519829067-476431067-3317948565-4215097017", SiteAccount.WindowsSid("shop"));
+        Assert.Equal("modern-iis-shop-95c2c8e4", SiteAccount.LinuxName("shop"));
+        Assert.All(["Ünï çödé ✓", new string('x', 64), "a.b-c"], n => Assert.Matches("^modern-iis-[a-z0-9]{0,11}-[0-9a-f]{8}$", SiteAccount.LinuxName(n)));
+    }
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("", "\"\"")]
+    [InlineData(@"C:\My sites\", @"""C:\My sites\\""")]
+    [InlineData(@"say ""hi""", @"""say \""hi\""""")]
+    public void Arguments_arrive_whole(string argument, string expected) => Assert.Equal(expected, Hank.WindowsAccount.Quote(argument));
 }
