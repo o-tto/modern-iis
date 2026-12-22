@@ -240,7 +240,12 @@ public sealed class StaticSiteTests
         await server.UntilAsync(async () => await server.StatusAsync(site.Port, "/route/1") == HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.NotFound, await server.StatusAsync(site.Port, "/missing.js"));
         await server.Control.RemoveSiteAsync(site.Id);
-        Directory.Delete(folder, recursive: true);
+        // The app finishes in the background, and then lets go of its folder.
+        await server.UntilAsync(() =>
+        {
+            try { Directory.Delete(folder, recursive: true); return Task.FromResult(true); }
+            catch (IOException) { return Task.FromResult(false); }
+        });
     }
 
     [Fact]
@@ -270,7 +275,12 @@ public sealed class StaticSiteTests
         var blogPid = await server.GetAsync(blog.Port, "/pid");
 
         await control.RestoreAsync((await control.GetHistoryAsync()).First(h => h.Description == "Added site 'Blog'").Id);
-        await Assert.ThrowsAsync<HttpRequestException>(() => server.GetAsync(blog.Port, "/pid"));
+        // The site is gone at once; its port closes a moment later.
+        await server.UntilAsync(async () =>
+        {
+            try { Assert.Equal(HttpStatusCode.NotFound, await server.StatusAsync(blog.Port, "/pid")); return false; }
+            catch (HttpRequestException) { return true; }
+        });
         await control.RestoreAsync((await control.GetHistoryAsync())[0].Id); // undo the undo
         await server.WaitForPoolAsync("Blog", RunState.Started);
         Assert.NotEqual(blogPid, await server.GetAsync(blog.Port, "/pid"));
