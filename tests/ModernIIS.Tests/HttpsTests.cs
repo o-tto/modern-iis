@@ -152,7 +152,8 @@ public sealed class HttpsTests
 
             using var toPebble = ClientTrusting(authority.CertificatePem());
             using var client = ClientTrusting(await toPebble.GetStringAsync($"https://localhost:{management}/roots/0"));
-            Assert.Contains("https://shop.example.com", await client.GetStringAsync($"https://shop.example.com:{port}/"));
+            // The proxy gets the certificate a moment after it is listed.
+            await server.UntilAsync(async () => { try { return (await client.GetStringAsync($"https://shop.example.com:{port}/")).Contains("https://shop.example.com"); } catch (HttpRequestException) { return false; } });
             // The port for the check closes again.
             await server.UntilAsync(async () => { try { await client.GetAsync($"http://shop.example.com:{http}/"); return false; } catch (HttpRequestException) { return true; } });
 

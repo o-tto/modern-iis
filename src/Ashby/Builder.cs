@@ -67,7 +67,7 @@ internal static class Builder
 
     private static async Task BuildFrontEndAsync(string folder, string release)
     {
-        var npm = OperatingSystem.IsWindows() ? "npm.cmd" : "npm";
+        var npm = OperatingSystem.IsWindows() ? Tool.Find("npm.cmd") : "npm";
         await Tool.RunAsync(folder, npm, File.Exists(Path.Combine(folder, "package-lock.json")) ? "ci" : "install", "--no-audit", "--no-fund");
         await Tool.RunAsync(folder, npm, "run", "build");
         string[] usual = ["dist", "build", "out", "public"];

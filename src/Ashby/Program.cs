@@ -36,6 +36,10 @@ internal sealed class StepException(string message) : Exception(message);
 
 internal static class Tool
 {
+    /// <summary>The full path of a script. Windows scripts such as npm.cmd look for their own files in the wrong folder without it.</summary>
+    public static string Find(string script) => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        .Select(folder => Path.Combine(folder.Trim('"'), script)).FirstOrDefault(p => Path.IsPathFullyQualified(p) && File.Exists(p)) ?? script;
+
     /// <summary>Runs a program and shows its output in the log. Its errors are shown too, and explain the exception.</summary>
     public static async Task RunAsync(string directory, string program, params string[] arguments)
     {

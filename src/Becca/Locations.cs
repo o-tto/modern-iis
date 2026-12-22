@@ -35,7 +35,7 @@ public sealed record Locations(string Data, string ControlEndpoint)
     public static Locations ForClient()
     {
         var hasCustom = Environment.GetEnvironmentVariable(DataVariable) is { Length: > 0 };
-        return !hasCustom && File.Exists(SystemSocket) ? new("/var/lib/modern-iis", SystemSocket) : hasCustom ? ForServer() : At(UserData);
+        return !hasCustom && File.Exists(SystemSocket) ? new("/var/lib/modern-iis", SystemSocket) : ForServer();
     }
 
     private static string UserData => Path.Combine(

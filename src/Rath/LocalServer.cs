@@ -18,7 +18,7 @@ internal static class LocalServer
     }
 
     /// <summary>False when this manager watches a server of another account, which only that account can start.</summary>
-    public static bool CanStart => Program is not null && (Locations.ForClient() == Locations.ForServer());
+    public static bool CanStart { get; } = Program is not null && Locations.ForClient() == Locations.ForServer();
 
     public static async Task StartAsync(ControlClient control)
     {

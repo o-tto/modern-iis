@@ -28,7 +28,8 @@ public sealed class TestServer : IAsyncDisposable
         if (environment is not null) server._environment = environment;
         // The app account must be able to reach the folder when the tests run as root.
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(server._data, (UnixFileMode)0b111_101_101);
-        await server.StartProcessAsync();
+        try { await server.StartProcessAsync(); }
+        catch { await server.DisposeAsync(); throw; }
         return server;
     }
 

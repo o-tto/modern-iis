@@ -16,6 +16,8 @@ internal sealed class Pool
     private sealed record Swap(Func<Task> Change, TaskCompletionSource<string?> Result);
     private enum Outcome { Ready, Failed, Stop }
 
+    /// <summary>For requests that the proxy had already assigned to a process, but not handed over yet, when it learned about the change.</summary>
+    private static readonly TimeSpan LastRequests = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(16);
     private readonly Supervisor _supervisor;
     private readonly Channel<Command> _commands = Channel.CreateUnbounded<Command>();
@@ -173,7 +175,8 @@ internal sealed class Pool
 
     private async Task RetireAsync(ChildProcess old, Task switched)
     {
-        await switched; // no new requests arrive any more; the app finishes the ones it has
+        await switched;
+        await Task.Delay(LastRequests); // then no new requests arrive any more, and the app finishes the ones it has
         await old.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
     }
 
@@ -185,6 +188,7 @@ internal sealed class Pool
         {
             State = RunState.Starting; // the proxy holds new requests until the new version answers
             await _supervisor.PublishAsync();
+            await Task.Delay(LastRequests);
             await old.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
         }
         await Task.WhenAll(_retiring); // an even older process may still use the files
