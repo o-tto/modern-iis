@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ModernIIS.Tests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
+    <ProjectReference Include="../Becca/Becca.csproj" />
+    <!-- Referencing these programs places them next to Karen, who starts them. -->
+    <ProjectReference Include="../Hank/Hank.csproj" />
+    <ProjectReference Include="../Runkle/Runkle.csproj" />
+  </ItemGroup>
+</Project>

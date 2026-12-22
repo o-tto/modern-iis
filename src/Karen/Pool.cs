@@ -1,0 +1,295 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Channels;
+using ModernIIS.Becca;
+
+namespace ModernIIS.Karen;
+
+/// <summary>
+/// Keeps one app running. A single loop owns all changes, so start, stop, recycle and crash
+/// can never get in each other's way.
+/// </summary>
+internal sealed class Pool
+{
+    private enum Command { Start, Stop, Recycle }
+    private enum Outcome { Ready, Failed, Stop }
+
+    private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(16);
+    private readonly Supervisor _supervisor;
+    private readonly Channel<Command> _commands = Channel.CreateUnbounded<Command>();
+    private readonly Queue<DateTimeOffset> _failures = new();
+    private readonly List<Task> _retiring = [];
+    private Task<Command>? _next;
+    private ChildProcess? _current;
+
+    public Pool(Supervisor supervisor, PoolConfig config, SiteConfig site)
+    {
+        _supervisor = supervisor;
+        Config = config;
+        Site = site;
+        Completed = Task.Run(RunAsync);
+    }
+
+    public PoolConfig Config { get; set; }
+    public SiteConfig Site { get; set; }
+    public OutputBuffer Output { get; } = new();
+    public RunState State { get; private set; } = RunState.Stopped;
+    public int Port { get; private set; }
+    public Task Completed { get; }
+    private string? Problem { get; set; }
+    private string Source => $"Hank ({Config.Name})";
+
+    public void Start() => _commands.Writer.TryWrite(Command.Start);
+    public void Stop() => _commands.Writer.TryWrite(Command.Stop);
+    public void Recycle() => _commands.Writer.TryWrite(Command.Recycle);
+    public Task CloseAsync() { _commands.Writer.TryComplete(); return Completed; }
+
+    public PoolState Describe()
+    {
+        var process = _current;
+        int failures;
+        lock (_failures) failures = _failures.Count;
+        return new(Config, Site.Name, State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
+    }
+
+    private async Task RunAsync()
+    {
+        while (true)
+        {
+            var command = await NextAsync();
+            _next = null;
+            if (command == Command.Stop) { Set(RunState.Stopped, null); if (_commands.Reader.Completion.IsCompleted) break; }
+            else if (command == Command.Start || State == RunState.Failed) await KeepRunningAsync();
+        }
+        await Task.WhenAll(_retiring);
+    }
+
+    /// <summary>The next command. A closed pool keeps answering Stop.</summary>
+    private Task<Command> NextAsync()
+    {
+        return _next ??= Read();
+        async Task<Command> Read() => await _commands.Reader.WaitToReadAsync() && _commands.Reader.TryRead(out var command) ? command : Command.Stop;
+    }
+
+    /// <summary>Returns when the pool is stopped, by a user or by rapid-fail protection.</summary>
+    private async Task KeepRunningAsync()
+    {
+        lock (_failures) _failures.Clear();
+        Problem = null;
+        try
+        {
+            while (true)
+            {
+                Set(RunState.Starting, Problem);
+                var outcome = await LaunchAsync();
+                if (outcome == Outcome.Ready)
+                {
+                    Set(RunState.Started, null);
+                    _supervisor.Events.Info(Source, $"Started '{Site.Name}' as process {_current!.Pid}.");
+                    outcome = await WatchAsync();
+                }
+                if (outcome == Outcome.Stop) return;
+                if (RegisterFailure() is not { } delay)
+                {
+                    _supervisor.Events.Error(Source, $"Stopped by rapid-fail protection after {Config.RapidFailMaxFailures} failures within {Config.RapidFailMinutes} minutes. Last problem: {Problem}");
+                    Set(RunState.Failed, Problem);
+                    return;
+                }
+                Set(RunState.Starting, Problem);
+                if (!await DelayAsync(delay)) return;
+            }
+        }
+        finally
+        {
+            if (State != RunState.Failed)
+            {
+                if (_current is { } process)
+                {
+                    Set(RunState.Stopping, null);
+                    await process.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
+                    _current = null;
+                }
+                Set(RunState.Stopped, null);
+                _supervisor.Events.Info(Source, "Stopped.");
+            }
+        }
+    }
+
+    /// <summary>Runs until the app fails or a stop is asked for. Recycles along the way.</summary>
+    private async Task<Outcome> WatchAsync()
+    {
+        while (true)
+        {
+            var process = _current!;
+            if (await Task.WhenAny(process.Exited, NextAsync()) == process.Exited)
+            {
+                _current = null;
+                Fail(process, $"The app stopped unexpectedly with exit code {await process.Exited}.");
+                return Outcome.Failed;
+            }
+            var command = await NextAsync();
+            _next = null;
+            if (command == Command.Stop) return Outcome.Stop;
+            if (command != Command.Recycle) continue;
+
+            _supervisor.Events.Info(Source, "Recycling: starting a new process next to the old one.");
+            var outcome = await LaunchAsync();
+            if (outcome == Outcome.Stop) return Outcome.Stop;
+            if (outcome == Outcome.Failed)
+            {
+                if (process.Exited.IsCompleted) { _current = null; return Outcome.Failed; }
+                _supervisor.Events.Error(Source, "Recycling failed, so the old process keeps running. " + Problem);
+                continue;
+            }
+            Problem = null;
+            _supervisor.Events.Info(Source, $"Recycled: process {_current!.Pid} replaces {process.Pid}.");
+            _retiring.RemoveAll(t => t.IsCompleted);
+            _retiring.Add(RetireAsync(process, _supervisor.PublishAsync()));
+        }
+    }
+
+    private async Task RetireAsync(ChildProcess old, Task switched)
+    {
+        await switched; // no new requests arrive any more; the app finishes the ones it has
+        await old.StopAsync(TimeSpan.FromSeconds(Config.ShutdownTimeLimitSeconds));
+    }
+
+    /// <summary>Starts a process and makes it the current one as soon as it answers.</summary>
+    private async Task<Outcome> LaunchAsync()
+    {
+        ChildProcess process;
+        int port;
+        try
+        {
+            var command = AppLocator.Find(Site.PhysicalPath);
+            port = FreePort();
+            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.App);
+        }
+        catch (Exception e)
+        {
+            Problem = e.Message;
+            _supervisor.Events.Error(Source, Problem);
+            return Outcome.Failed;
+        }
+        process.Capture(Output.Add);
+
+        var deadline = DateTimeOffset.Now.AddSeconds(Config.StartupTimeLimitSeconds);
+        while (true)
+        {
+            if (process.Exited.IsCompleted)
+            {
+                Fail(process, $"The app stopped with exit code {process.Exited.Result} before it was ready.");
+                return Outcome.Failed;
+            }
+            if (await AcceptsConnectionsAsync(port) && !process.Exited.IsCompleted)
+            {
+                _current = process;
+                Port = port;
+                return Outcome.Ready;
+            }
+            if (DateTimeOffset.Now > deadline)
+            {
+                process.Kill();
+                await process.Exited;
+                Fail(process, $"The app did not answer on its assigned port within {Config.StartupTimeLimitSeconds} seconds."
+                    + (AppLocator.HasFixedEndpoint(Site.PhysicalPath) ? " Remove Kestrel:Endpoints from its appsettings.json, because that overrides the port Modern IIS assigns." : ""));
+                return Outcome.Failed;
+            }
+            var next = NextAsync();
+            if (await Task.WhenAny(next, process.Exited, Task.Delay(50)) == next)
+            {
+                var command = await next;
+                _next = null;
+                if (command == Command.Stop)
+                {
+                    process.Kill();
+                    await process.Exited;
+                    return Outcome.Stop;
+                }
+                if (command == Command.Recycle)
+                {
+                    // The folder or settings changed while starting: begin again with the new ones.
+                    process.Kill();
+                    await process.Exited;
+                    return await LaunchAsync();
+                }
+            }
+        }
+    }
+
+    private void Fail(ChildProcess process, string message)
+    {
+        var detail = Output.LastError(process.StartedAt);
+        Problem = detail is null ? message : $"{message} {detail}";
+        _supervisor.Events.Error(Source, Problem);
+    }
+
+    /// <summary>How long to wait before the next try, or null when there were too many failures.</summary>
+    private TimeSpan? RegisterFailure()
+    {
+        lock (_failures)
+        {
+            var now = DateTimeOffset.Now;
+            _failures.Enqueue(now);
+            while (_failures.Peek() < now.AddMinutes(-Config.RapidFailMinutes)) _failures.Dequeue();
+            if (_failures.Count >= Config.RapidFailMaxFailures) return null;
+            // The first restart is immediate, then 1, 2, 4... seconds.
+            return _failures.Count == 1 ? TimeSpan.Zero : TimeSpan.FromSeconds(Math.Min(MaxDelay.TotalSeconds, Math.Pow(2, _failures.Count - 2)));
+        }
+    }
+
+    /// <summary>Returns false when a stop is asked for. A start or recycle ends the wait early.</summary>
+    private async Task<bool> DelayAsync(TimeSpan delay)
+    {
+        var next = NextAsync();
+        if (await Task.WhenAny(Task.Delay(delay), next) != next) return true;
+        _next = null;
+        return await next != Command.Stop;
+    }
+
+    private void Set(RunState state, string? problem)
+    {
+        State = state;
+        Problem = problem;
+        _ = _supervisor.PublishAsync();
+    }
+
+    private Dictionary<string, string> BuildEnvironment(AppCommand command, int port)
+    {
+        var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) environment[(string)entry.Key] = (string?)entry.Value ?? "";
+            foreach (var name in environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)).ToList()) environment.Remove(name);
+        }
+        else
+        {
+            // A private home folder keeps things like login cookie keys across restarts.
+            var home = _supervisor.PrepareProfile(Config.Name);
+            environment["HOME"] = home;
+            environment["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+            environment["LANG"] = Environment.GetEnvironmentVariable("LANG") ?? "C.UTF-8";
+        }
+        if (command.DotnetRoot != "") environment["DOTNET_ROOT"] = command.DotnetRoot;
+        foreach (var (key, value) in command.Environment) environment[key] = value;
+        foreach (var (key, value) in Config.Environment) environment[key] = value;
+        environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
+        environment.TryAdd("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true");
+        return environment;
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static async Task<bool> AcceptsConnectionsAsync(int port)
+    {
+        using var client = new TcpClient();
+        using var limit = new CancellationTokenSource(500);
+        try { await client.ConnectAsync(IPAddress.Loopback, port, limit.Token); return true; }
+        catch (Exception e) when (e is SocketException or OperationCanceledException) { return false; }
+    }
+}

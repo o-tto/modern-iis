@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>ModernIIS.Tests</AssemblyName>
+    <RootNamespace>ModernIIS.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <ProjectReference Include="../../src/Karen/Karen.csproj" />
+    <ProjectReference Include="../SampleApp/SampleApp.csproj" ReferenceOutputAssembly="false" />
+    <Using Include="Xunit" />
+    <Using Include="ModernIIS.Becca" />
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>SampleApp</_Parameter1>
+      <_Parameter2>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../SampleApp/bin/$(Configuration)/net10.0'))</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

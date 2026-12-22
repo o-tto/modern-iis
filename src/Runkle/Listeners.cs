@@ -1,0 +1,90 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModernIIS.Becca;
+
+namespace ModernIIS.Runkle;
+
+/// <summary>Opens and closes ports as sites start and stop. Every port is its own server, so one failure cannot affect another.</summary>
+public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
+{
+    private readonly Dictionary<(string Address, int Port), WebApplication> _open = [];
+
+    public Dictionary<int, string> Failed { get; } = [];
+
+    public async Task ApplyAsync(RoutingTable table)
+    {
+        // One "all addresses" listener replaces listeners for single addresses on the same port.
+        var wanted = table.Sites.SelectMany(s => s.Bindings).GroupBy(b => b.Port)
+            .SelectMany(g => g.Any(b => b.Address == "*") ? [("*", g.Key)] : g.Select(b => (b.Address, g.Key)).Distinct())
+            .ToHashSet();
+
+        var closing = _open.Where(l => !wanted.Contains(l.Key)).ToList();
+        foreach (var listener in closing) _open.Remove(listener.Key);
+        await Task.WhenAll(closing.Select(l => CloseAsync(l.Value)));
+
+        Failed.Clear();
+        foreach (var key in wanted.Where(k => !_open.ContainsKey(k)))
+        {
+            try { _open[key] = await OpenAsync(key.Item1, key.Item2); }
+            catch (Exception e)
+            {
+                Failed[key.Item2] = Root(e) switch
+                {
+                    AddressInUseException or SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => $"Port {key.Item2} is already used by another program.",
+                    SocketException { SocketErrorCode: SocketError.AccessDenied } => $"No permission to open port {key.Item2}.",
+                    SocketException { SocketErrorCode: SocketError.AddressNotAvailable } => $"This machine does not have the address {key.Item1}.",
+                    var other => other.Message,
+                };
+            }
+        }
+    }
+
+    private static Exception Root(Exception e) => e is not AddressInUseException && e.InnerException is { } inner ? Root(inner) : e;
+
+    private async Task<WebApplication> OpenAsync(string address, int port)
+    {
+        // The empty builder ignores appsettings.json and ASPNETCORE_ variables around this process.
+        var builder = WebApplication.CreateEmptyBuilder(new());
+        builder.WebHost.UseKestrelCore().ConfigureKestrel(kestrel =>
+        {
+            kestrel.AddServerHeader = false;
+            kestrel.Limits.MaxRequestBodySize = null; // the app decides
+            if (address == "*") kestrel.ListenAnyIP(port, Configure);
+            else kestrel.Listen(IPAddress.Parse(address), port, Configure);
+        });
+        builder.Logging.AddSimpleConsole().SetMinimumLevel(LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.Extensions.Hosting", LogLevel.None); // bind failures are reported to Karen
+        builder.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(3));
+        builder.Services.AddSingleton<IHostLifetime, NoSignals>();
+        var app = builder.Build();
+        app.Run(handler);
+        try { await app.StartAsync(); return app; }
+        catch { await app.DisposeAsync(); throw; }
+
+        static void Configure(ListenOptions listen) => listen.Protocols = HttpProtocols.Http1;
+    }
+
+    private static async Task CloseAsync(WebApplication app)
+    {
+        try { await app.StopAsync(); }
+        catch (Exception e) { Console.Error.WriteLine("Closing a port: " + e.Message); }
+        await app.DisposeAsync();
+    }
+
+    public async ValueTask DisposeAsync() => await Task.WhenAll(_open.Values.Select(CloseAsync));
+
+    private sealed class NoSignals : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken token) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken token) => Task.CompletedTask;
+    }
+}

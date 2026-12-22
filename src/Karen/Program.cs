@@ -1,0 +1,50 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ModernIIS.Becca;
+using ModernIIS.Karen;
+
+var locations = Locations.ForServer();
+FileStream singleInstance;
+ConfigStore store;
+Accounts accounts;
+try
+{
+    if (OperatingSystem.IsWindows()) Directory.CreateDirectory(locations.Data);
+    else Directory.CreateDirectory(locations.Data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+    try { singleInstance = new FileStream(Path.Combine(locations.Data, "karen.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+    catch (IOException) { throw new InvalidOperationException($"Modern IIS is already running with {locations.Data}."); }
+    store = new ConfigStore(locations.ConfigFile);
+    accounts = Accounts.Prepare();
+}
+catch (Exception e) when (e is InvalidOperationException or ConfigException or IOException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine(e.Message);
+    return 1;
+}
+
+using (singleInstance)
+{
+    var builder = WebApplication.CreateEmptyBuilder(new() { ContentRootPath = AppContext.BaseDirectory });
+    ControlApi.Listen(builder.WebHost, locations.ControlEndpoint);
+    builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });
+    builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
+    builder.Services.AddSystemd().AddWindowsService(o => o.ServiceName = "ModernIIS").AddRoutingCore();
+    builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(2)); // pools have their own limits
+    builder.Services.ConfigureHttpJsonOptions(o =>
+    {
+        o.SerializerOptions.UnmappedMemberHandling = ConfigStore.Json.UnmappedMemberHandling;
+        o.SerializerOptions.RespectNullableAnnotations = true;
+    });
+    builder.Services.AddSingleton(locations).AddSingleton(store).AddSingleton(accounts).AddSingleton<EventLog>().AddSingleton<Supervisor>();
+    builder.Services.AddHostedService(s => s.GetRequiredService<Supervisor>());
+
+    var app = builder.Build();
+    app.UseRouting();
+    ControlApi.Map(app, app.Services.GetRequiredService<Supervisor>());
+    await app.StartAsync();
+    ControlApi.Open(locations.ControlEndpoint, accounts);
+    await app.WaitForShutdownAsync();
+}
+return 0;

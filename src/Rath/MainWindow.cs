@@ -1,0 +1,488 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ModernIIS.Becca;
+
+namespace ModernIIS.Rath;
+
+/// <summary>Connections on the left, features in the middle, actions on the right. You know the place.</summary>
+public sealed class MainWindow : Window
+{
+    /// <summary>What the middle pane shows, for example a site or one of its features.</summary>
+    private sealed record Location(string Page, int SiteId = 0);
+    private sealed record Feature(string Name, string Icon, Location Target);
+    private sealed record ActionLink(string Text, string? Icon = null, Func<Task>? Run = null, bool Enabled = true)
+    {
+        public static ActionLink Header(string text) => new(text);
+        public static readonly ActionLink Separator = new("-");
+    }
+
+    private sealed record SiteRow(int Id, string Name, string Status, string Binding, string Path);
+    private sealed record PoolRow(string Name, string Status, string Process, string Memory, string Identity, string Site, int Failures);
+    private sealed record EventRow(string Time, string Level, string Source, string Message);
+    private sealed record OutputRow(string Time, string Kind, string Text);
+
+    private readonly ControlClient _control;
+    private readonly TreeView _tree = new() { BorderThickness = new Thickness(0), Background = Brushes.White };
+    private readonly StackPanel _address = Ui.Row();
+    private readonly StackPanel _title = Ui.Row();
+    private readonly TextBlock _problem = Ui.Text("", color: "#A80000");
+    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    private readonly StackPanel _actions = new();
+    private readonly TextBlock _status = Ui.Text("Connecting...");
+    private readonly Button _back, _forward;
+    private readonly Stack<Location> _past = new(), _future = new();
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private Location _location = new("server");
+    private ServerState? _state;
+    private string? _connectionProblem;
+    private OutputLine[] _output = [];
+    private bool _refreshing, _selectingInCode;
+    private DataGrid? _list;
+    private System.Collections.IList _rows = Array.Empty<object>();
+    private string _actionsKey = "", _treeKey = "";
+    private List<ActionLink> _currentLinks = [];
+
+    public MainWindow(ControlClient control)
+    {
+        _control = control;
+        Title = "Modern Internet Information Services (IIS) Manager";
+        Width = 1100;
+        Height = 680;
+        MinWidth = 760;
+        MinHeight = 420;
+        _back = Navigation("back", "Back", () => Travel(_past, _future));
+        _forward = Navigation("forward", "Forward", () => Travel(_future, _past));
+        Content = BuildLayout();
+        _tree.SelectionChanged += (_, _) => { if (!_selectingInCode && _tree.SelectedItem is TreeViewItem { Tag: Location target }) Go(target); };
+        // A site stays selected while one of its features is open, so clicking it again must lead back.
+        _tree.Tapped += (_, e) =>
+        {
+            if (_tree.SelectedItem is TreeViewItem { Tag: Location target } item && e.Source is Visual source && source.FindAncestorOfType<TreeViewItem>(includeSelf: true) == item && source.FindAncestorOfType<ToggleButton>(includeSelf: true) is null) Go(target);
+        };
+        _timer.Tick += (_, _) => _ = RefreshAsync();
+        Opened += (_, _) => { ShowPage(); _ = RefreshAsync(); _timer.Start(); };
+        Closed += (_, _) => { _timer.Stop(); _control.Dispose(); };
+        KeyDown += (_, e) => { if (e.Key == Key.F5) _ = RefreshAsync(); };
+    }
+
+    // ---- Layout ----
+
+    private Control BuildLayout()
+    {
+        var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
+        var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
+        var help = new MenuItem { Header = "_Help", Items = { MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nWeb server management the way it used to be.")) } };
+
+        var address = new Border
+        {
+            Background = Brushes.White, BorderBrush = Brush.Parse("#8E9DB0"), BorderThickness = new Thickness(1), Height = 23, Margin = new Thickness(8, 0, 6, 0),
+            Child = new ScrollViewer { Content = _address, Padding = new Thickness(5, 0), HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled },
+        };
+        var bar = new Border
+        {
+            Background = Gradient("#F6F9FD", "#D5E1F0"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 4),
+            Child = new DockPanel { Children = { Ui.Row(_back, _forward).DockTo(Dock.Left), address } },
+        };
+
+        var middle = new DockPanel
+        {
+            Background = Brushes.White,
+            Children =
+            {
+                new Border { Child = Ui.Column(4, _title, _problem), Padding = new Thickness(12, 10, 12, 8) }.DockTo(Dock.Top),
+                new Border { Background = Brush.Parse("#F0F0F0"), Padding = new Thickness(4, 0), Child = Tab() }.DockTo(Dock.Bottom),
+                new Border { Child = _body, Padding = new Thickness(12, 0, 12, 8) },
+            },
+        };
+        var panes = new Grid
+        {
+            ColumnDefinitions = new("220,4,*,4,200"), Margin = new Thickness(4),
+            Children =
+            {
+                Pane("Connections", _tree),
+                new GridSplitter { Background = Brushes.Transparent }.At(0, 1),
+                new Border { BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1), Child = middle }.At(0, 2),
+                new GridSplitter { Background = Brushes.Transparent }.At(0, 3),
+                Pane("Actions", new ScrollViewer { Content = _actions }).At(0, 4),
+            },
+        };
+        return new DockPanel
+        {
+            Children =
+            {
+                bar.DockTo(Dock.Top),
+                new Menu { Items = { file, view, help }, Background = Brush.Parse("#F5F5F5") }.DockTo(Dock.Top),
+                new Border { Child = _status, Padding = new Thickness(8, 3), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0) }.DockTo(Dock.Bottom),
+                panes,
+            },
+        };
+    }
+
+    private static MenuItem MenuEntry(string text, Action action)
+    {
+        var item = new MenuItem { Header = text };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static Border Tab() => new()
+    {
+        Background = Brushes.White, BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1, 0, 1, 1), Padding = new Thickness(8, 3),
+        HorizontalAlignment = HorizontalAlignment.Left, Child = Ui.Row(Icons.Get("settings"), Ui.Text("Features View")),
+    };
+
+    private static Border Pane(string title, Control content) => new()
+    {
+        BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1), Background = Brushes.White,
+        Child = new DockPanel
+        {
+            Children =
+            {
+                new Border { Background = Gradient("#EAF1FA", "#C9D9EC"), BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(7, 4), Child = Ui.Text(title, bold: true, color: "#1E395B") }.DockTo(Dock.Top),
+                content,
+            },
+        },
+    };
+
+    private static LinearGradientBrush Gradient(string top, string bottom) => new()
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops = { new(Color.Parse(top), 0), new(Color.Parse(bottom), 1) },
+    };
+
+    private static Button Navigation(string icon, string tip, Action action)
+    {
+        var button = new Button { Content = Icons.Get(icon), Classes = { "nav" }, IsEnabled = false };
+        ToolTip.SetTip(button, tip);
+        button.Click += (_, _) => action();
+        return button;
+    }
+
+    // ---- Moving around ----
+
+    private void Go(Location target)
+    {
+        if (target == _location) return;
+        _past.Push(_location);
+        _future.Clear();
+        _location = target;
+        ShowPage();
+        _ = RefreshAsync();
+    }
+
+    private void Travel(Stack<Location> from, Stack<Location> to)
+    {
+        if (!from.TryPop(out var target)) return;
+        to.Push(_location);
+        _location = target;
+        ShowPage();
+        _ = RefreshAsync();
+    }
+
+    private SiteState? CurrentSite => _state?.Sites.FirstOrDefault(s => s.Config.Id == _location.SiteId);
+    private PoolState? PoolOf(SiteState? site) => _state?.Pools.FirstOrDefault(p => p.Config.Name == site?.Config.ApplicationPool);
+
+    private async Task RefreshAsync()
+    {
+        if (_refreshing) return;
+        _refreshing = true;
+        try
+        {
+            _state = await _control.GetStateAsync();
+            _output = _location.Page == "output" && PoolOf(CurrentSite) is { } pool ? await _control.GetOutputAsync(pool.Config.Name) : [];
+            _connectionProblem = null;
+        }
+        catch (ControlException e) { _state = null; _connectionProblem = e.Message; }
+        finally { _refreshing = false; }
+
+        if (_state is not null && _location.SiteId != 0 && CurrentSite is null)
+        {
+            // The site was removed. History that points to it is useless too.
+            _past.Clear();
+            _future.Clear();
+            _location = new("sites");
+            ShowPage();
+        }
+        UpdateContent();
+    }
+
+    // ---- Content ----
+
+    /// <summary>Builds the controls of a page. Called once per visit; UpdateContent fills them.</summary>
+    private void ShowPage()
+    {
+        _back.IsEnabled = _past.Count > 0;
+        _forward.IsEnabled = _future.Count > 0;
+        _list = null;
+        _rows = Array.Empty<object>();
+        _body.Content = _location.Page switch
+        {
+            "server" => Features(
+                new("Application Pools", "pools", new("pools")), new("Sites", "globe", new("sites")),
+                new("Worker Processes", "workers", new("workers")), new("Event Log", "events", new("events"))),
+            "site" => Features(
+                new("Console Output", "console", _location with { Page = "output" }), new("Event Log", "events", _location with { Page = "events" }),
+                new("Worker Process", "workers", _location with { Page = "workers" })),
+            "sites" => _list = List(row => Go(new("site", ((SiteRow)row).Id)), ("Name", "Name", 150), ("ID", "Id", 40), ("Status", "Status", 120), ("Binding", "Binding", 190), ("Path", "Path", 0)),
+            "pools" => _list = List(row => _ = EditPoolAsync(((PoolRow)row).Name), ("Name", "Name", 140), ("Status", "Status", 80), ("Process ID", "Process", 75), ("Identity", "Identity", 120), ("Website", "Site", 0), ("Recent failures", "Failures", 100)),
+            "workers" => _list = List(null, ("Application Pool Name", "Name", 170), ("Process ID", "Process", 80), ("State", "Status", 90), ("Memory", "Memory", 100), ("Identity", "Identity", 0)),
+            "output" => _list = List(null, ("Time", "Time", 75), ("Stream", "Kind", 60), ("Text", "Text", 0)),
+            _ => _list = List(row => _ = MessageDialog.ShowAsync(this, ((EventRow)row).Source, ((EventRow)row).Message), ("Time", "Time", 75), ("Level", "Level", 80), ("Source", "Source", 130), ("Message", "Message", 0)),
+        };
+        UpdateContent();
+    }
+
+    private void UpdateContent()
+    {
+        UpdateTree();
+        UpdateHeading();
+        if (_list is not null) UpdateList();
+        UpdateActions();
+        _body.IsVisible = _state is not null;
+        _status.Text = _state is null ? (_connectionProblem is null ? "Connecting..." : "Not connected")
+            : _state.Proxy == RunState.Started ? "Ready" : "The proxy is restarting...";
+    }
+
+    private DataGrid List(Action<object>? open, params (string, string, double)[] columns)
+    {
+        var list = Ui.List(columns);
+        list.SelectionChanged += (_, _) => { if (!_selectingInCode) UpdateActions(); };
+        list.DoubleTapped += (_, e) =>
+        {
+            if (open is not null && list.SelectedItem is { } row && e.Source is Visual source && source.FindAncestorOfType<DataGridRow>(includeSelf: true) is not null) open(row);
+        };
+        return list;
+    }
+
+    private Control Features(params Feature[] features)
+    {
+        var list = new ListBox
+        {
+            Classes = { "features" }, ItemsSource = features,
+            ItemsPanel = new FuncTemplate<Panel?>(() => new WrapPanel()),
+            ItemTemplate = new FuncDataTemplate<Feature>((feature, _) =>
+            {
+                var text = Ui.Text(feature?.Name ?? "", 11.5);
+                text.TextAlignment = TextAlignment.Center;
+                var item = Ui.Column(4, Icons.Get(feature?.Icon ?? "globe", 34), text);
+                item.Width = 82;
+                item.Height = 74;
+                return item;
+            }),
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        list.DoubleTapped += (_, _) => Open();
+        list.KeyDown += (_, e) => { if (e.Key == Key.Enter) Open(); };
+        list.SelectionChanged += (_, _) => UpdateActions();
+        void Open() { if (list.SelectedItem is Feature feature) Go(feature.Target); }
+
+        var group = Ui.Text("Modern IIS", bold: true, color: "#1E395B");
+        return new DockPanel
+        {
+            Children =
+            {
+                new Border { Background = Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = group }.DockTo(Dock.Top),
+                list,
+            },
+        };
+    }
+
+    private void UpdateHeading()
+    {
+        var site = CurrentSite;
+        var machine = _state?.Machine.ToUpperInvariant() ?? Environment.MachineName.ToUpperInvariant();
+        var (icon, title) = _state is null ? ("server", $"{machine} Home") : _location.Page switch
+        {
+            "server" => ("server", $"{machine} Home"), "sites" => ("globe", "Sites"), "pools" => ("pools", "Application Pools"),
+            "site" => ("globe", $"{site?.Config.Name} Home"), "workers" => ("workers", "Worker Processes"),
+            "output" => ("console", "Console Output"), _ => ("events", "Event Log"),
+        };
+        _title.Children.Clear();
+        _title.Children.AddRange([Icons.Get(icon, 34), Ui.Text(title, 19, color: "#1E395B")]);
+
+        var pool = PoolOf(site);
+        _problem.Text = _connectionProblem ?? (site is null ? null : pool?.Problem ?? site.Problem) ?? "";
+        _problem.IsVisible = _problem.Text != "";
+
+        List<string> path = [machine];
+        if (_location.Page == "pools") path.Add("Application Pools");
+        if (_location.Page == "sites" || site is not null) path.Add("Sites");
+        if (site is not null) path.Add(site.Config.Name);
+        _address.Children.Clear();
+        _address.Children.Add(Icons.Get(icon));
+        foreach (var part in path) _address.Children.AddRange([Ui.Text("▸", color: "#555555"), Ui.Text(part)]);
+    }
+
+    private void UpdateTree()
+    {
+        var sites = _state?.Sites.OrderBy(s => s.Config.Name, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var key = string.Join('|', sites.Select(s => $"{s.Config.Id}/{s.Config.Name}/{BadgeOf(s)}")) + (_state is null);
+        _selectingInCode = true;
+        if (key != _treeKey)
+        {
+            _treeKey = key;
+            var server = Node((_state?.Machine ?? Environment.MachineName).ToUpperInvariant(), "server", new("server"), _state is null ? "warning-badge" : null);
+            if (_state is not null)
+            {
+                server.Items.Add(Node("Application Pools", "pools", new("pools"), null));
+                var folder = Node("Sites", "folder", new("sites"), null);
+                foreach (var site in sites) folder.Items.Add(Node(site.Config.Name, "globe", new("site", site.Config.Id), BadgeOf(site)));
+                server.Items.Add(folder);
+            }
+            _tree.Items.Clear();
+            _tree.Items.Add(server);
+        }
+        // Features of a site belong to that site in the tree.
+        var wanted = _location.SiteId != 0 ? new Location("site", _location.SiteId) : _location.Page is "sites" or "pools" ? _location : new("server");
+        _tree.SelectedItem = Nodes(_tree.Items).FirstOrDefault(n => wanted.Equals(n.Tag));
+        _selectingInCode = false;
+
+        static IEnumerable<TreeViewItem> Nodes(ItemCollection items) => items.OfType<TreeViewItem>().SelectMany(i => Nodes(i.Items).Prepend(i));
+        static string? BadgeOf(SiteState s) => s.State != RunState.Started ? "stopped-badge" : s.Problem is not null ? "warning-badge" : null;
+        static TreeViewItem Node(string text, string icon, Location target, string? badge)
+        {
+            var label = Ui.Text(text);
+            label.TextWrapping = TextWrapping.NoWrap;
+            return new() { Header = Ui.Row(Icons.Get(icon, 16, badge), label), Tag = target, IsExpanded = true };
+        }
+    }
+
+    private void UpdateList()
+    {
+        if (_state is null) return;
+        var site = CurrentSite;
+        var pools = site is null ? _state.Pools : _state.Pools.Where(p => p.Config.Name == site.Config.ApplicationPool);
+        System.Collections.IList rows = _location.Page switch
+        {
+            "sites" => _state.Sites.Select(s => new SiteRow(s.Config.Id, s.Config.Name, s.State + (s.Problem is null ? "" : " (problem)"), string.Join(", ", s.Config.Bindings.Select(Ui.Describe)), s.Config.PhysicalPath)).ToList(),
+            "pools" => pools.Select(Row).Select(r => r with { Memory = "" }).ToList(), // not shown here, so it should not redraw the list
+            "workers" => pools.Where(p => p.Pid is not null).Select(Row).ToList(),
+            "output" => _output.Reverse().Select(l => new OutputRow(l.Time.ToLocalTime().ToString("HH:mm:ss"), l.IsError ? "Error" : "Output", l.Text)).ToList(),
+            _ => _state.Events.Reverse().Where(e => site is null || e.Source == $"Hank ({site.Config.ApplicationPool})").Select(e => new EventRow(e.Time.ToLocalTime().ToString("HH:mm:ss"), e.Level, e.Source, e.Message)).ToList(),
+        };
+        if (_rows.Cast<object>().SequenceEqual(rows.Cast<object>())) return;
+
+        _selectingInCode = true;
+        var selected = KeyOf(_list!.SelectedItem);
+        _rows = rows;
+        _list.ItemsSource = rows;
+        _list.SelectedItem = selected is null ? null : rows.Cast<object>().FirstOrDefault(r => selected.Equals(KeyOf(r)));
+        _selectingInCode = false;
+
+        PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", $"{p.MemoryBytes / 1024 / 1024:N0} MB", _state.Account, p.Site, p.RecentFailures);
+        static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, _ => row };
+    }
+
+    // ---- Actions ----
+
+    private void UpdateActions()
+    {
+        List<ActionLink> links = [];
+        if (_state is null) links.Add(new("Try to connect again", "restart", RefreshAsync));
+        else
+        {
+            var site = _location.Page == "sites" ? _state.Sites.FirstOrDefault(s => s.Config.Id == (_list?.SelectedItem as SiteRow)?.Id) : CurrentSite;
+            var pool = _location.Page is "pools" or "workers" && _list?.SelectedItem is PoolRow row ? _state.Pools.FirstOrDefault(p => p.Config.Name == row.Name) : null;
+            if (_location.Page is "server" or "sites") links.Add(new("Add Website...", "add", AddSiteAsync));
+            if (_location.Page == "server") links.AddRange([new("View Application Pools", "pools", () => Visit(new("pools"))), new("View Sites", "globe", () => Visit(new("sites")))]);
+            if (_location.Page is "site" or "sites" && site is not null) links.AddRange(SiteLinks(site));
+            if (site is not null && _location.Page == "output") links.AddRange(PoolLinks(PoolOf(site)));
+            if (_location.Page is "pools" or "workers") links.AddRange(PoolLinks(pool));
+        }
+        // Rebuild only on a real change, so that a link never disappears under the mouse.
+        var key = _location + string.Join('|', links.Select(l => $"{l.Text}/{l.Enabled}"));
+        if (key == _actionsKey) { _currentLinks = links; return; }
+        _actionsKey = key;
+        _currentLinks = links;
+        _actions.Children.Clear();
+        for (var i = 0; i < links.Count; i++) _actions.Children.Add(Render(links[i], i));
+    }
+
+    private Control Render(ActionLink link, int index)
+    {
+        if (link == ActionLink.Separator) return new Border { Height = 1, Background = Ui.Line, Margin = new Thickness(6, 3) };
+        if (link.Run is null) return new Border { Background = Gradient("#F4F8FD", "#DCE7F4"), Padding = new Thickness(8, 3), Margin = new Thickness(0, 4, 0, 2), Child = Ui.Text(link.Text, bold: true, color: "#1E395B") };
+        var text = Ui.Text(link.Text, color: "#003399");
+        var icon = link.Icon is null ? new Border { Width = 16 } : Icons.Get(link.Icon);
+        var button = new Button { Classes = { "link" }, IsEnabled = link.Enabled, Content = Ui.Row(icon, text) };
+        button.Click += async (_, _) =>
+        {
+            // The newest version of this link, which holds the current settings of the site.
+            try { await _currentLinks[index].Run!(); }
+            catch (ControlException e) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
+            await RefreshAsync();
+        };
+        return button;
+    }
+
+    private IEnumerable<ActionLink> SiteLinks(SiteState site)
+    {
+        var config = site.Config;
+        var running = site.State == RunState.Started;
+        yield return ActionLink.Header("Edit Site");
+        yield return new("Bindings...", "bindings", () => new SiteBindingsDialog(_control, config).ShowDialog<bool?>(this));
+        yield return new("Basic Settings...", "settings", async () =>
+        {
+            var dialog = new BasicSettingsDialog(_control, config);
+            if (await dialog.ShowDialog<bool?>(this) == true) await WarnAsync(dialog.Result);
+        });
+        yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool));
+        yield return ActionLink.Separator;
+        yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)));
+        yield return new("Remove", "remove", async () =>
+        {
+            if (await MessageDialog.AskAsync(this, "Confirm Remove", $"Are you sure you want to remove the site '{config.Name}'? Its files will not be deleted."))
+                await _control.RemoveSiteAsync(config.Id);
+        });
+        yield return ActionLink.Header("Manage Website");
+        yield return new("Restart", "restart", () => _control.SiteActionAsync(config.Id, "restart"), running);
+        yield return new("Start", "start", () => _control.SiteActionAsync(config.Id, "start"), !running);
+        yield return new("Stop", "stop", () => _control.SiteActionAsync(config.Id, "stop"), running);
+        yield return ActionLink.Header("Browse Website");
+        foreach (var binding in config.Bindings)
+            yield return new($"Browse {(binding.Host == "" ? binding.Address : binding.Host)}:{binding.Port}", "globe", () => Launcher.LaunchUriAsync(Ui.Address(binding)), running);
+    }
+
+    private IEnumerable<ActionLink> PoolLinks(PoolState? pool)
+    {
+        if (pool is null) yield break;
+        var name = pool.Config.Name;
+        var running = pool.State is RunState.Started or RunState.Starting;
+        yield return ActionLink.Header("Application Pool Tasks");
+        yield return new("Start", "start", () => _control.PoolActionAsync(name, "start"), pool.State is RunState.Stopped or RunState.Failed);
+        yield return new("Stop", "stop", () => _control.PoolActionAsync(name, "stop"), running);
+        yield return new("Recycle...", "restart", () => _control.PoolActionAsync(name, "recycle"), running);
+        yield return ActionLink.Header("Edit Application Pool");
+        yield return new("Advanced Settings...", "settings", () => EditPoolAsync(name));
+    }
+
+    private Task Visit(Location target) { Go(target); return Task.CompletedTask; }
+
+    private async Task AddSiteAsync()
+    {
+        var dialog = new AddWebsiteDialog(_control);
+        if (await dialog.ShowDialog<bool?>(this) != true) return;
+        await RefreshAsync();
+        Go(new("site", dialog.Result!.SiteId));
+        await WarnAsync(dialog.Result);
+    }
+
+    private async Task EditPoolAsync(string name)
+    {
+        if (_state?.Pools.FirstOrDefault(p => p.Config.Name == name) is { } pool) await new PoolSettingsDialog(_control, pool.Config).ShowDialog<bool?>(this);
+    }
+
+    private async Task WarnAsync(SaveResult? result)
+    {
+        if (result?.Warning is { } warning) await MessageDialog.ShowAsync(this, "The site was saved, but the app cannot run yet", warning);
+    }
+}

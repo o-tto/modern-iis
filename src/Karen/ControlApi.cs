@@ -1,0 +1,77 @@
+using System.IO.Pipes;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using ModernIIS.Becca;
+
+namespace ModernIIS.Karen;
+
+/// <summary>What the GUI talks to. Only reachable on this machine, and only by administrators or the user who started Karen.</summary>
+internal static class ControlApi
+{
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    public static void Listen(IWebHostBuilder host, string endpoint)
+    {
+        host.UseKestrelCore();
+        if (OperatingSystem.IsWindows())
+        {
+            var security = AdministratorsOnly();
+            host.UseNamedPipes(options =>
+            {
+                options.CurrentUserOnly = false;
+                options.PipeSecurity = security;
+            });
+            host.ConfigureKestrel(k => k.ListenNamedPipe(endpoint));
+            return;
+        }
+        var directory = Path.GetDirectoryName(endpoint)!;
+        Directory.CreateDirectory(directory, OwnerOnly);
+        File.SetUnixFileMode(directory, OwnerOnly); // closed until the socket has its final rights
+        File.Delete(endpoint);
+        host.ConfigureKestrel(k => k.ListenUnixSocket(endpoint));
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static PipeSecurity AdministratorsOnly()
+    {
+        var security = new PipeSecurity();
+        foreach (var identity in new IdentityReference[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+            security.AddAccessRule(new PipeAccessRule(identity, PipeAccessRights.FullControl, AccessControlType.Allow));
+        return security;
+    }
+
+    public static void Open(string endpoint, Accounts accounts)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var rights = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        if (accounts.AdminGid is { } gid) { Accounts.GiveTo(endpoint, null, gid); rights |= UnixFileMode.GroupRead | UnixFileMode.GroupWrite; }
+        File.SetUnixFileMode(endpoint, rights);
+        if (accounts.AdminGid is not null) File.SetUnixFileMode(Path.GetDirectoryName(endpoint)!, OwnerOnly | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+    }
+
+    public static void Map(WebApplication app, Supervisor supervisor)
+    {
+        app.Use(async (context, next) =>
+        {
+            try { await next(context); }
+            catch (Exception e) when (e is ConfigException or BadHttpRequestException or JsonException or IOException or UnauthorizedAccessException)
+            {
+                context.Response.StatusCode = 400;
+                await context.Response.WriteAsJsonAsync(new ApiError(e.Message));
+            }
+        });
+        app.MapGet("/state", supervisor.Describe);
+        app.MapPost("/sites", (NewSite site) => supervisor.AddSiteAsync(site));
+        app.MapPut("/sites/{id:int}", (int id, SiteConfig site) => supervisor.UpdateSiteAsync(id, site));
+        app.MapDelete("/sites/{id:int}", (int id) => supervisor.RemoveSiteAsync(id));
+        app.MapPost("/sites/{id:int}/{action}", (int id, string action) => supervisor.SiteActionAsync(id, action));
+        app.MapPut("/pools/{name}", (string name, PoolConfig pool) => supervisor.UpdatePoolAsync(name, pool));
+        app.MapPost("/pools/{name}/{action}", (string name, string action) => supervisor.PoolActionAsync(name, action));
+        app.MapGet("/pools/{name}/output", (string name) => supervisor.Output(name));
+    }
+}

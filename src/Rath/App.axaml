@@ -1,0 +1,118 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ModernIIS.Rath.App" RequestedThemeVariant="Light" Name="Modern IIS Manager">
+  <Application.Styles>
+    <SimpleTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Simple.xaml" />
+
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Segoe UI, Ubuntu, Noto Sans, DejaVu Sans" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Background" Value="#F0F0F0" />
+      <Setter Property="Foreground" Value="#000000" />
+    </Style>
+
+    <Style Selector="Button.dialog">
+      <Setter Property="MinWidth" Value="82" />
+      <Setter Property="Height" Value="25" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="Background" Value="#E1E1E1" />
+      <Setter Property="BorderBrush" Value="#ADADAD" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.dialog:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#E5F1FB" />
+      <Setter Property="BorderBrush" Value="#0078D7" />
+    </Style>
+
+    <!-- Entries in the Actions pane -->
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="#003399" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.link:pointerover TextBlock">
+      <Setter Property="TextDecorations" Value="Underline" />
+    </Style>
+    <Style Selector="Button.link:disabled">
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+
+    <!-- Round navigation buttons -->
+    <Style Selector="Button.nav">
+      <Setter Property="Width" Value="25" />
+      <Setter Property="Height" Value="25" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="BorderBrush" Value="#2C5D93" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+          <GradientStop Offset="0" Color="#9CC3EA" />
+          <GradientStop Offset="0.5" Color="#3E7CBF" />
+          <GradientStop Offset="1" Color="#5FA4E0" />
+        </LinearGradientBrush>
+      </Setter>
+    </Style>
+    <Style Selector="Button.nav:disabled">
+      <Setter Property="Opacity" Value="0.4" />
+    </Style>
+
+    <!-- Feature icons -->
+    <Style Selector="ListBox.features">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.features ListBoxItem">
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="Margin" Value="1" />
+    </Style>
+    <Style Selector="ListBox.features ListBoxItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#E8F2FC" />
+    </Style>
+    <Style Selector="ListBox.features ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#CCE4F9" />
+      <Setter Property="BorderBrush" Value="#7DA2CE" />
+    </Style>
+
+    <Style Selector="TreeViewItem">
+      <Setter Property="MinHeight" Value="20" />
+    </Style>
+
+    <Style Selector="DataGrid">
+      <Setter Property="GridLinesVisibility" Value="None" />
+      <Setter Property="BorderBrush" Value="#C8C8C8" />
+      <Setter Property="Background" Value="White" />
+      <Setter Property="RowBackground" Value="White" />
+      <Setter Property="HeadersVisibility" Value="Column" />
+      <Setter Property="RowHeight" Value="21" />
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="Foreground" Value="#1F3F6F" />
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="SeparatorBrush" Value="#E0E0E0" />
+    </Style>
+    <Style Selector="DataGridCell">
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="DataGridCell:current /template/ Rectangle#CurrencyVisual">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+      <Setter Property="Fill" Value="#CCE8FF" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="DataGridRow:selected:pointerover /template/ Rectangle#BackgroundRectangle">
+      <Setter Property="Fill" Value="#BCDFFA" />
+    </Style>
+    <Style Selector="DataGridRow:selected">
+      <Setter Property="Foreground" Value="Black" />
+    </Style>
+  </Application.Styles>
+</Application>
