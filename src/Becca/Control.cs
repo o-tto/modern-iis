@@ -8,7 +8,7 @@ public enum RunState { Stopped, Starting, Started, Stopping, Failed }
 
 public sealed record ServerState(
     string Machine, string Version, string Account, RunState Proxy, int? ProxyPid,
-    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<ServerEvent> Events);
+    IReadOnlyList<SiteState> Sites, IReadOnlyList<PoolState> Pools, IReadOnlyList<CertificateState> Certificates, LetsEncryptConfig LetsEncrypt, IReadOnlyList<ServerEvent> Events);
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
 public sealed record SiteState(SiteConfig Config, RunState State, string? Problem);
@@ -16,11 +16,17 @@ public sealed record SiteState(SiteConfig Config, RunState State, string? Proble
 public sealed record PoolState(
     PoolConfig Config, string Site, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem);
 
+/// <param name="Problem">Why there is no certificate yet, or why it could not be renewed.</param>
+public sealed record CertificateState(CertificateConfig Config, string? IssuedBy, DateTimeOffset? Expires, string? Thumbprint, string? Problem);
+
 public sealed record ServerEvent(DateTimeOffset Time, string Level, string Source, string Message);
 public sealed record OutputLine(DateTimeOffset Time, bool IsError, string Text);
-public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately);
+/// <param name="Type">Null looks at the folder to find out.</param>
+public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately, SiteType? Type = null);
 /// <param name="Warning">Set when the site was saved but its folder does not hold an app that can run.</param>
 public sealed record SaveResult(int SiteId, string? Warning);
+public sealed record NewCertificate(CertificateSource Source, IReadOnlyList<string> Hosts);
+public sealed record HistoryItem(string Id, DateTimeOffset Time, string Description);
 public sealed record ApiError(string Error);
 
 public sealed class ControlException(string message, Exception? inner = null) : Exception(message, inner);
@@ -59,6 +65,17 @@ public sealed class ControlClient : IDisposable
     public Task UpdatePoolAsync(PoolConfig pool) => Send<object>(HttpMethod.Put, $"pools/{Uri.EscapeDataString(pool.Name)}", pool);
     public Task PoolActionAsync(string pool, string action) => Send<object>(HttpMethod.Post, $"pools/{Uri.EscapeDataString(pool)}/{action}");
     public Task<OutputLine[]> GetOutputAsync(string pool) => Send<OutputLine[]>(HttpMethod.Get, $"pools/{Uri.EscapeDataString(pool)}/output");
+
+    /// <summary>Returns the name. An existing certificate for the same names is used again.</summary>
+    public Task<string> AddCertificateAsync(NewCertificate certificate) => Send<string>(HttpMethod.Post, "certificates", certificate);
+    public Task RemoveCertificateAsync(string name) => Send<object>(HttpMethod.Delete, $"certificates/{Uri.EscapeDataString(name)}");
+    public Task RenewCertificateAsync(string name) => Send<object>(HttpMethod.Post, $"certificates/{Uri.EscapeDataString(name)}/renew");
+    public Task UpdateLetsEncryptAsync(LetsEncryptConfig settings) => Send<object>(HttpMethod.Put, "letsencrypt", settings);
+    /// <summary>The public certificate of the local authority, as PEM.</summary>
+    public Task<string> GetAuthorityAsync() => Send<string>(HttpMethod.Get, "authority");
+    public Task<HistoryItem[]> GetHistoryAsync() => Send<HistoryItem[]>(HttpMethod.Get, "history");
+    public Task RestoreAsync(string id) => Send<object>(HttpMethod.Post, $"history/{id}/restore");
+    public Task ReloadAsync() => Send<object>(HttpMethod.Post, "reload");
 
     private async Task<T> Send<T>(HttpMethod method, string path, object? body = null)
     {

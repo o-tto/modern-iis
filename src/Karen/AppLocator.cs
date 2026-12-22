@@ -1,19 +1,43 @@
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using ModernIIS.Becca;
 
 namespace ModernIIS.Karen;
 
 internal sealed class AppNotFoundException(string message) : Exception(message);
 
-internal sealed record AppCommand(string Program, IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string DotnetRoot);
+internal sealed record AppCommand(string Program, IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string DotnetRoot, string? Warning = null);
 
-/// <summary>Works out how to run a published ASP.NET Core app from the files in its folder.</summary>
+/// <summary>Works out how to run a site from the files in its folder.</summary>
 internal static class AppLocator
 {
     private const string RuntimeConfig = ".runtimeconfig.json";
 
-    public static AppCommand Find(string folder)
+    /// <summary>A folder with a page but without an app is a static site.</summary>
+    public static SiteType Guess(string folder)
+    {
+        try { return !HoldsApp(folder) && File.Exists(Path.Combine(folder, "index.html")) ? SiteType.Static : SiteType.App; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return SiteType.App; }
+    }
+
+    private static bool HoldsApp(string folder) => Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*" + RuntimeConfig).Any();
+
+    public static AppCommand Find(SiteConfig site) => site.Type == SiteType.Static ? FindStatic(site) : FindApp(site.PhysicalPath);
+
+    private static AppCommand FindStatic(SiteConfig site)
+    {
+        var folder = site.PhysicalPath;
+        if (!Directory.Exists(folder)) throw new AppNotFoundException($"The folder {folder} does not exist or cannot be opened.");
+        // Otherwise visitors could download the app itself.
+        if (HoldsApp(folder)) throw new AppNotFoundException($"{folder} holds a .NET app. Change the type of the site to .NET app, or choose the wwwroot folder inside it.");
+        var environment = new Dictionary<string, string>();
+        if (site.SinglePageApp) environment["ATTICUS_SINGLE_PAGE"] = "1";
+        return new(ChildProcess.Sibling("Atticus"), [], environment, ChildProcess.OwnRuntime,
+            File.Exists(Path.Combine(folder, "index.html")) ? null : $"There is no index.html in {folder}, so the start page of the site is empty.");
+    }
+
+    private static AppCommand FindApp(string folder)
     {
         if (!Directory.Exists(folder)) throw new AppNotFoundException($"The folder {folder} does not exist or cannot be opened.");
         try

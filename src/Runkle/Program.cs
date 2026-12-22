@@ -12,7 +12,8 @@ var json = new JsonSerializerOptions(ConfigStore.Json) { WriteIndented = false }
 using var services = new ServiceCollection().AddLogging().AddHttpForwarder().BuildServiceProvider();
 var router = new Router();
 var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>());
-await using var listeners = new Listeners(forwarder.HandleAsync);
+var certificates = new Certificates(router);
+await using var listeners = new Listeners(forwarder.HandleAsync, certificates);
 await using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
 using var input = new StreamReader(Console.OpenStandardInput());
 
@@ -30,6 +31,7 @@ while (true)
     if (await next is not { } line) break;
     table = JsonSerializer.Deserialize<RoutingTable>(line, json)!;
     next = input.ReadLineAsync();
+    certificates.Replace(table.Certificates);
     router.Replace(table);
     await ReportAsync(ready: false); // from here on no new request goes to an old app process
     await listeners.ApplyAsync(table);

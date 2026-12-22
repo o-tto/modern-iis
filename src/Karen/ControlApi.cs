@@ -72,6 +72,14 @@ internal static class ControlApi
         app.MapPost("/sites/{id:int}/{action}", (int id, string action) => supervisor.SiteActionAsync(id, action));
         app.MapPut("/pools/{name}", (string name, PoolConfig pool) => supervisor.UpdatePoolAsync(name, pool));
         app.MapPost("/pools/{name}/{action}", (string name, string action) => supervisor.PoolActionAsync(name, action));
+        app.MapPost("/certificates", async (NewCertificate certificate) => Results.Json(await supervisor.AddCertificateAsync(certificate)));
+        app.MapDelete("/certificates/{name}", (string name) => supervisor.RemoveCertificateAsync(name));
+        app.MapPost("/certificates/{name}/renew", (string name) => supervisor.RenewCertificate(name));
+        app.MapPut("/letsencrypt", (LetsEncryptConfig settings) => supervisor.UpdateLetsEncryptAsync(settings));
+        app.MapGet("/authority", () => Results.Json(supervisor.AuthorityPem));
+        app.MapGet("/history", supervisor.History);
+        app.MapPost("/history/{id}/restore", (string id) => supervisor.RestoreAsync(id));
+        app.MapPost("/reload", supervisor.ReloadAsync);
         app.MapGet("/pools/{name}/output", (string name) => supervisor.Output(name));
     }
 }

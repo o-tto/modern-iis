@@ -9,7 +9,7 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts)
     private static readonly JsonSerializerOptions Json = new(ConfigStore.Json) { WriteIndented = false };
     private readonly Lock _lock = new();
     private readonly CancellationTokenSource _stop = new();
-    private readonly List<(long Version, TaskCompletionSource Done)> _waiting = [];
+    private readonly List<(long Version, bool PortsToo, TaskCompletionSource Done)> _waiting = [];
     private RoutingTable _table = new(0, []);
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _running = Task.CompletedTask;
@@ -23,13 +23,13 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts)
     public Task StopAsync() { _stop.Cancel(); return _running; }
 
     /// <summary>Completes when Runkle uses the new routes, or after a few seconds when he does not answer.</summary>
-    public Task PublishAsync(IReadOnlyList<SiteRoute> sites)
+    public Task PublishAsync(RoutingTable table, bool untilPortsAreOpen)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_lock)
         {
-            _table = new(_table.Version + 1, sites);
-            _waiting.Add((_table.Version, done));
+            _table = table with { Version = _table.Version + 1 };
+            _waiting.Add((_table.Version, untilPortsAreOpen, done));
             _changed.TrySetResult();
         }
         return Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(5)));
@@ -108,8 +108,9 @@ internal sealed class ProxyManager(EventLog events, Accounts accounts)
                 }
                 lock (_lock)
                 {
-                    foreach (var (_, done) in _waiting.Where(w => w.Version <= report.Version)) done.TrySetResult();
-                    _waiting.RemoveAll(w => w.Version <= report.Version);
+                    bool IsDone((long Version, bool PortsToo, TaskCompletionSource) w) => w.Version <= report.Version && (report.ListenersReady || !w.PortsToo);
+                    foreach (var (_, _, done) in _waiting.Where(IsDone)) done.TrySetResult();
+                    _waiting.RemoveAll(IsDone);
                 }
             }
         }

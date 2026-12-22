@@ -30,14 +30,18 @@ internal sealed class Pool
         Completed = Task.Run(RunAsync);
     }
 
-    public PoolConfig Config { get; set; }
-    public SiteConfig Site { get; set; }
+    public PoolConfig Config { get; private set; }
+    public SiteConfig Site { get; private set; }
     public OutputBuffer Output { get; } = new();
     public RunState State { get; private set; } = RunState.Stopped;
     public int Port { get; private set; }
     public Task Completed { get; }
     private string? Problem { get; set; }
     private string Source => $"Hank ({Config.Name})";
+
+    /// <summary>Takes effect when the next process starts.</summary>
+    public void Update(PoolConfig config, SiteConfig site) => (Config, Site) = (config, site);
+    public static int? HttpsPort(SiteConfig site) => site.Bindings.FirstOrDefault(b => b.Protocol == "https")?.Port;
 
     public void Start() => _commands.Writer.TryWrite(Command.Start);
     public void Stop() => _commands.Writer.TryWrite(Command.Stop);
@@ -161,7 +165,7 @@ internal sealed class Pool
         int port;
         try
         {
-            var command = AppLocator.Find(Site.PhysicalPath);
+            var command = AppLocator.Find(Site);
             port = FreePort();
             process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.App);
         }
@@ -274,6 +278,8 @@ internal sealed class Pool
         foreach (var (key, value) in command.Environment) environment[key] = value;
         foreach (var (key, value) in Config.Environment) environment[key] = value;
         environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
+        // For apps that call UseHttpsRedirection themselves.
+        if (HttpsPort(Site) is { } https) environment.TryAdd("ASPNETCORE_HTTPS_PORT", https.ToString());
         environment.TryAdd("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true");
         return environment;
     }

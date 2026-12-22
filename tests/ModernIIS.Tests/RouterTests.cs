@@ -9,7 +9,7 @@ public sealed class RouterTests
         new(id, [new() { Host = host, Address = address, Port = port }], state, 5000);
 
     private static int? Find(string host, string address, int port, params SiteRoute[] sites) =>
-        Router.Match(new(1, sites), IPAddress.Parse(address), port, host)?.SiteId;
+        Router.Match(new(1, sites), IPAddress.Parse(address), port, host)?.Site.SiteId;
 
     [Fact]
     public void The_most_specific_binding_wins()

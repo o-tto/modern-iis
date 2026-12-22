@@ -60,6 +60,55 @@ public sealed class ConfigTests : IDisposable
     public void Normal_host_names_are_accepted(string host) => Assert.Empty(ConfigValidator.Validate(WithSite(host: host)));
 
     [Fact]
+    public void Every_change_with_a_description_can_be_undone()
+    {
+        var store = new ConfigStore(File_);
+        store.Save(WithSite(), "Added site 'Shop'");
+        store.Save(WithSite(port: 81), "Changed site 'Shop'");
+        store.Save(WithSite(port: 82)); // starting and stopping are not worth remembering
+        var history = new ConfigStore(File_).History();
+        Assert.Equal(["Changed site 'Shop'", "Added site 'Shop'"], history.Select(h => h.Description));
+        Assert.Equal(80, store.FindHistory(history[0].Id).Before.Sites[0].Bindings[0].Port);
+        Assert.Empty(history[1].Before.Sites);
+        for (var i = 0; i < 105; i++) store.Save(WithSite(port: 100 + i), $"Change {i}");
+        Assert.Equal(100, store.History().Count);
+        Assert.Equal("Change 104", store.History()[0].Description);
+    }
+
+    [Theory]
+    [InlineData(CertificateSource.Local, "shop.local", "shop.local", null)]
+    [InlineData(CertificateSource.Local, "*.shop.local", "www.shop.local", null)]
+    [InlineData(CertificateSource.Local, "*.shop.local", "a.b.shop.local", "not valid for")]
+    [InlineData(CertificateSource.Local, "192.168.1.5", "", null)]
+    [InlineData(CertificateSource.LetsEncrypt, "shop.example.com", "shop.example.com", null)]
+    [InlineData(CertificateSource.LetsEncrypt, "shop.example.com", "blog.example.com", "not valid for")]
+    [InlineData(CertificateSource.LetsEncrypt, "localhost", "localhost", "public domain")]
+    [InlineData(CertificateSource.LetsEncrypt, "nas.local", "nas.local", "public domain")]
+    [InlineData(CertificateSource.LetsEncrypt, "*.example.com", "a.example.com", "wildcards")]
+    public void Certificates_must_fit_their_binding(CertificateSource source, string certificateHost, string host, string? error)
+    {
+        var config = WithSite();
+        config = config with
+        {
+            LetsEncrypt = new() { AcceptedTerms = true },
+            Certificates = [new() { Name = "C", Source = source, Hosts = [certificateHost] }],
+            Sites = [config.Sites[0] with { Bindings = [new() { Protocol = "https", Port = 443, Host = host, Certificate = "C" }] }],
+        };
+        var errors = ConfigValidator.Validate(config);
+        if (error is null) Assert.Empty(errors); else Assert.Contains(error, Assert.Single(errors));
+        Assert.Contains("does not exist", Assert.Single(ConfigValidator.Validate(config with { Certificates = [] })));
+    }
+
+    [Fact]
+    public void One_port_is_either_http_or_https()
+    {
+        var config = WithSite(host: "a.test", port: 443);
+        var secure = new BindingConfig { Protocol = "https", Port = 443, Host = "b.test", Certificate = "C" };
+        config = config with { Certificates = [new() { Name = "C", Hosts = ["b.test"] }], Sites = [config.Sites[0] with { Bindings = [.. config.Sites[0].Bindings, secure] }] };
+        Assert.Contains("both http and https", Assert.Single(ConfigValidator.Validate(config)));
+    }
+
+    [Fact]
     public void Two_sites_cannot_share_a_binding()
     {
         var config = WithSite();

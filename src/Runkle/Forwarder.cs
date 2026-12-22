@@ -25,6 +25,12 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder)
     public async Task HandleAsync(HttpContext context)
     {
         var connection = context.Connection;
+        if (context.Request.Path.StartsWithSegments("/.well-known/acme-challenge", out var token) && router.ChallengeAnswer(token.Value!.TrimStart('/')) is { } answer)
+        {
+            context.Response.ContentType = "application/octet-stream";
+            await context.Response.WriteAsync(answer, context.RequestAborted);
+            return;
+        }
         SiteRoute? site;
         var patience = Interlocked.Increment(ref _waiting) <= MaxWaiting ? Patience : TimeSpan.Zero;
         try { site = await router.FindAsync(connection.LocalIpAddress, connection.LocalPort, context.Request.Host.Host, patience, context.RequestAborted); }
@@ -32,6 +38,12 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder)
         finally { Interlocked.Decrement(ref _waiting); }
 
         if (site is null) await ErrorAsync(context, 404, "Not Found", "No website on this server is configured for this address.");
+        else if (site.RedirectToHttps && !context.Request.IsHttps && RedirectTarget(context, site) is { } target)
+        {
+            // Temporary and keeping the method, because browsers would remember a permanent redirect after you turn it off.
+            context.Response.StatusCode = 307;
+            context.Response.Headers.Location = target;
+        }
         else if (site.State != RunState.Started) await ErrorAsync(context, 503, "Service Unavailable", "The service is unavailable.");
         else
         {
@@ -42,6 +54,23 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder)
                 else if (context.Response.StatusCode >= 500) await ErrorAsync(context, 502, "Bad Gateway", "The application stopped before it answered.");
             }
         }
+    }
+
+    /// <summary>The same address on the https binding that fits this host name, or else on the first one.</summary>
+    private static string? RedirectTarget(HttpContext context, SiteRoute site)
+    {
+        var secure = site.Bindings.Where(b => b.Protocol == "https").ToList();
+        var host = context.Request.Host.Host;
+        var binding = secure.FirstOrDefault(b => b.Host == "" || b.Host.Equals(host, StringComparison.OrdinalIgnoreCase)
+            || (b.Host.StartsWith("*.", StringComparison.Ordinal) && host.EndsWith(b.Host[1..], StringComparison.OrdinalIgnoreCase)));
+        if (binding is null)
+        {
+            binding = secure.FirstOrDefault(b => !b.Host.StartsWith("*.", StringComparison.Ordinal));
+            if (binding is null) return null;
+            host = binding.Host;
+        }
+        var target = new HostString(host, binding.Port);
+        return $"https://{(binding.Port == 443 ? new HostString(host).ToUriComponent() : target.ToUriComponent())}{context.Request.PathBase.ToUriComponent()}{context.Request.Path.ToUriComponent()}{context.Request.QueryString.ToUriComponent()}";
     }
 
     private static Task ErrorAsync(HttpContext context, int status, string title, string text)

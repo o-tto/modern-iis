@@ -10,6 +10,7 @@ public sealed record Locations(string Data, string ControlEndpoint)
     private const string SystemSocket = "/run/modern-iis/karen.sock";
 
     public string ConfigFile => Path.Combine(Data, "modern-iis.json");
+    public string Certificates => Path.Combine(Data, "certificates");
     public string PoolProfile(string pool) => Path.Combine(Data, "pools", pool);
 
     public static Locations ForServer()

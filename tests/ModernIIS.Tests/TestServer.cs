@@ -19,9 +19,13 @@ public sealed class TestServer : IAsyncDisposable
     public Process Process => _process!;
     public string Log { get { lock (_log) return _log.ToString(); } }
 
-    public static async Task<TestServer> StartAsync()
+    public string Data => _data;
+    private IReadOnlyDictionary<string, string> _environment = new Dictionary<string, string>();
+
+    public static async Task<TestServer> StartAsync(IReadOnlyDictionary<string, string>? environment = null)
     {
         var server = new TestServer();
+        if (environment is not null) server._environment = environment;
         // The app account must be able to reach the folder when the tests run as root.
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(server._data, (UnixFileMode)0b111_101_101);
         await server.StartProcessAsync();
@@ -33,6 +37,7 @@ public sealed class TestServer : IAsyncDisposable
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "ModernIIS.Karen.exe" : "ModernIIS.Karen"))
         { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         start.Environment[Locations.DataVariable] = _data;
+        foreach (var (name, value) in _environment) start.Environment[name] = value;
         _process = Process.Start(start)!;
         void Append(object _, DataReceivedEventArgs e) { lock (_log) _log.AppendLine(e.Data); }
         _process.OutputDataReceived += Append;

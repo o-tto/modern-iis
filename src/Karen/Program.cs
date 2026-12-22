@@ -36,6 +36,7 @@ using (singleInstance)
     {
         o.SerializerOptions.UnmappedMemberHandling = ConfigStore.Json.UnmappedMemberHandling;
         o.SerializerOptions.RespectNullableAnnotations = true;
+        foreach (var converter in ConfigStore.Json.Converters) o.SerializerOptions.Converters.Add(converter);
     });
     builder.Services.AddSingleton(locations).AddSingleton(store).AddSingleton(accounts).AddSingleton<EventLog>().AddSingleton<Supervisor>();
     builder.Services.AddHostedService(s => s.GetRequiredService<Supervisor>());

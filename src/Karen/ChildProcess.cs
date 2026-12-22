@@ -45,8 +45,8 @@ internal sealed class ChildProcess
     public StreamWriter Input => _process.StandardInput;
     public StreamReader Output => _process.StandardOutput;
 
-    private static string Sibling(string name) => Path.Combine(AppContext.BaseDirectory, "ModernIIS." + name + (OperatingSystem.IsWindows() ? ".exe" : ""));
-    private static string OwnRuntime => Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
+    public static string Sibling(string name) => Path.Combine(AppContext.BaseDirectory, "ModernIIS." + name + (OperatingSystem.IsWindows() ? ".exe" : ""));
+    public static string OwnRuntime => Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
 
     public static ChildProcess StartApp(string name, string directory, AppCommand command, IReadOnlyDictionary<string, string> environment, Account? account) =>
         new(Launcher.Start(ThroughHank($"Hank ({name})", directory, command.Program, command.Arguments, environment, account, netBind: false)), viaHank: true);

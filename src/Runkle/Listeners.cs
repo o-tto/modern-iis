@@ -13,9 +13,9 @@ using ModernIIS.Becca;
 namespace ModernIIS.Runkle;
 
 /// <summary>Opens and closes ports as sites start and stop. Every port is its own server, so one failure cannot affect another.</summary>
-public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
+public sealed class Listeners(RequestDelegate handler, Certificates certificates) : IAsyncDisposable
 {
-    private readonly Dictionary<(string Address, int Port), WebApplication> _open = [];
+    private readonly Dictionary<(string Address, int Port, bool Https), WebApplication> _open = [];
 
     public Dictionary<int, string> Failed { get; } = [];
 
@@ -23,8 +23,10 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
     {
         // One "all addresses" listener replaces listeners for single addresses on the same port.
         var wanted = table.Sites.SelectMany(s => s.Bindings).GroupBy(b => b.Port)
-            .SelectMany(g => g.Any(b => b.Address == "*") ? [("*", g.Key)] : g.Select(b => (b.Address, g.Key)).Distinct())
+            .SelectMany(g => g.Any(b => b.Address == "*") ? [("*", g.Key, g.First().Protocol == "https")] : g.Select(b => (b.Address, g.Key, b.Protocol == "https")).Distinct())
             .ToHashSet();
+        // Let's Encrypt needs an answer on port 80, even when no site uses it.
+        if (table.Challenges is { Count: > 0 } && wanted.All(w => w.Item2 != table.ChallengePort)) wanted.Add(("*", table.ChallengePort, false));
 
         var closing = _open.Where(l => !wanted.Contains(l.Key)).ToList();
         foreach (var listener in closing) _open.Remove(listener.Key);
@@ -33,7 +35,7 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
         Failed.Clear();
         foreach (var key in wanted.Where(k => !_open.ContainsKey(k)))
         {
-            try { _open[key] = await OpenAsync(key.Item1, key.Item2); }
+            try { _open[key] = await OpenAsync(key.Item1, key.Item2, key.Item3); }
             catch (Exception e)
             {
                 Failed[key.Item2] = Root(e) switch
@@ -49,13 +51,13 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
 
     private static Exception Root(Exception e) => e is not AddressInUseException && e.InnerException is { } inner ? Root(inner) : e;
 
-    private async Task<WebApplication> OpenAsync(string address, int port)
+    private async Task<WebApplication> OpenAsync(string address, int port, bool https)
     {
         if (address == "*" && OperatingSystem.IsWindows()) CheckIPv4(port);
 
         // The empty builder ignores appsettings.json and ASPNETCORE_ variables around this process.
         var builder = WebApplication.CreateEmptyBuilder(new());
-        builder.WebHost.UseKestrelCore().ConfigureKestrel(kestrel =>
+        builder.WebHost.UseKestrelCore().UseKestrelHttpsConfiguration().ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
             kestrel.Limits.MaxRequestBodySize = null; // the app decides
@@ -72,7 +74,11 @@ public sealed class Listeners(RequestDelegate handler) : IAsyncDisposable
         try { await app.StartAsync(); return app; }
         catch { await app.DisposeAsync(); throw; }
 
-        static void Configure(ListenOptions listen) => listen.Protocols = HttpProtocols.Http1;
+        void Configure(ListenOptions listen)
+        {
+            listen.Protocols = https ? HttpProtocols.Http1AndHttp2 : HttpProtocols.Http1;
+            if (https) listen.UseHttps(certificates.Handshake);
+        }
     }
 
     /// <summary>

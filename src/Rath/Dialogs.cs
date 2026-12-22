@@ -71,17 +71,25 @@ internal sealed class MessageDialog : Dialog
     public static async Task<bool> AskAsync(Window owner, string title, string message) => await new MessageDialog(title, message, true).ShowDialog<bool?>(owner) == true;
 }
 
-/// <summary>Type, IP address, port and host name.</summary>
+/// <summary>Type, IP address, port, host name and certificate.</summary>
 internal sealed class BindingFields : StackPanel
 {
-    private readonly ComboBox _type = new() { ItemsSource = new[] { "http" }, SelectedIndex = 0, Width = 80 };
+    /// <param name="New">Set for a certificate that is made when the dialog is confirmed.</param>
+    private sealed record Choice(string Text, string Name, CertificateSource? New = null) { public override string ToString() => Text; }
+
+    private readonly ComboBox _type = new() { ItemsSource = new[] { "http", "https" }, Width = 80 };
     private readonly ComboBox _address = new() { Width = 200, IsEditable = true };
     private readonly TextBox _port = new() { Width = 70, MaxLength = 5 };
     private readonly TextBox _host = new() { Width = 370, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox _certificate = new() { Width = 370, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ControlClient _control;
+    private readonly LetsEncryptConfig _letsEncrypt;
     private const string AllAddresses = "All Unassigned";
 
-    public BindingFields(BindingConfig binding)
+    public BindingFields(ControlClient control, ServerState state, BindingConfig binding)
     {
+        _control = control;
+        _letsEncrypt = state.LetsEncrypt;
         Spacing = 8;
         List<string> addresses = [AllAddresses, "127.0.0.1"];
         try { addresses.AddRange(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => a.Address)
@@ -91,17 +99,104 @@ internal sealed class BindingFields : StackPanel
         _address.Text = binding.Address == "*" ? AllAddresses : binding.Address;
         _port.Text = binding.Port.ToString();
         _host.Text = binding.Host;
+
+        Choice[] choices =
+        [
+            new("New certificate from Let's Encrypt for this host name", "", CertificateSource.LetsEncrypt),
+            new("New local certificate for this host name", "", CertificateSource.Local),
+            .. state.Certificates.Select(c => new Choice(c.Config.Name, c.Config.Name)),
+        ];
+        _certificate.ItemsSource = choices;
+        _certificate.SelectedItem = choices.FirstOrDefault(c => c.New is null && c.Name.Equals(binding.Certificate, StringComparison.OrdinalIgnoreCase)) ?? choices[1];
+        var secure = Ui.Labeled("SSL certificate:", _certificate);
+
+        _type.SelectedItem = binding.Protocol;
+        secure.IsVisible = binding.Protocol == "https";
+        _type.SelectionChanged += (_, _) =>
+        {
+            var https = _type.SelectedItem is "https";
+            secure.IsVisible = https;
+            if (_port.Text == (https ? "80" : "443")) _port.Text = https ? "443" : "80";
+        };
         Children.Add(Ui.Row(Ui.Labeled("Type:", _type), Ui.Labeled("IP address:", _address), Ui.Labeled("Port:", _port)));
         Children.Add(Ui.Labeled("Host name:", _host));
         Children.Add(Ui.Text("Example: www.contoso.com or *.contoso.com", color: "#555555"));
+        Children.Add(secure);
     }
 
-    public BindingConfig Read() => new()
+    /// <summary>Makes the certificate first when a new one was chosen.</summary>
+    public async Task<BindingConfig> ReadAsync()
     {
-        Address = _address.Text is null or "" or AllAddresses ? "*" : _address.Text.Trim(),
-        Port = int.TryParse(_port.Text, out var port) ? port : throw new ConfigException("The port must be a number between 1 and 65535."),
-        Host = _host.Text?.Trim().ToLowerInvariant() ?? "",
-    };
+        var binding = new BindingConfig
+        {
+            Protocol = (string)_type.SelectedItem!,
+            Address = _address.Text is null or "" or AllAddresses ? "*" : _address.Text.Trim(),
+            Port = int.TryParse(_port.Text, out var port) && port is > 0 and < 65536 ? port : throw new ConfigException("The port must be a number between 1 and 65535."),
+            Host = _host.Text?.Trim().ToLowerInvariant() ?? "",
+        };
+        if (binding.Protocol != "https") return binding;
+        var choice = (Choice)_certificate.SelectedItem!;
+        if (choice.New is not { } source) return binding with { Certificate = choice.Name };
+        if (source == CertificateSource.LetsEncrypt)
+        {
+            if (binding.Host == "") throw new ConfigException("Enter the host name that Let's Encrypt should make a certificate for.");
+            if (!await LetsEncryptDialog.EnsureAcceptedAsync((Window)TopLevel.GetTopLevel(this)!, _control, _letsEncrypt)) throw new ConfigException("Accept the terms of Let's Encrypt, or choose another certificate.");
+        }
+        // Without a host name the site answers to anything, which for a local site means the names of this machine.
+        IReadOnlyList<string> hosts = binding.Host != "" ? [binding.Host] : ["localhost", Environment.MachineName.ToLowerInvariant(), "127.0.0.1"];
+        return binding with { Certificate = await _control.AddCertificateAsync(new(source, hosts)) };
+    }
+}
+
+internal sealed class LetsEncryptDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly LetsEncryptConfig _settings;
+    private readonly TextBox _email, _port;
+    private readonly CheckBox _accept;
+
+    public LetsEncryptDialog(ControlClient control, LetsEncryptConfig settings) : base("Let's Encrypt Settings", 480)
+    {
+        (_control, _settings) = (control, settings);
+        _email = new() { Text = settings.Email };
+        _port = new() { Text = settings.HttpPort.ToString(), Width = 70, HorizontalAlignment = HorizontalAlignment.Left };
+        _accept = new() { IsChecked = settings.AcceptedTerms, Content = "I accept the Let's Encrypt Subscriber Agreement" };
+        var terms = new Button { Classes = { "link" }, Content = Ui.Text("Read the agreement at letsencrypt.org/repository", color: "#003399") };
+        terms.Click += (_, _) => _ = Launcher.LaunchUriAsync(new Uri("https://letsencrypt.org/repository/"));
+        SetBody(Ui.Column(10,
+            Ui.Text("Let's Encrypt gives free certificates for public domain names. It checks the domain by visiting it on port 80, so the domain must point to this machine and port 80 must be reachable from the internet. Certificates are renewed automatically."),
+            Ui.Labeled("E-mail address (optional):", _email),
+            Ui.Labeled("Port on this machine that receives port 80 (normally 80):", _port),
+            terms, _accept));
+    }
+
+    public static async Task<bool> EnsureAcceptedAsync(Window owner, ControlClient control, LetsEncryptConfig settings) =>
+        settings.AcceptedTerms || await new LetsEncryptDialog(control, settings).ShowDialog<bool?>(owner) == true;
+
+    protected override Task SaveAsync()
+    {
+        if (_accept.IsChecked != true && !_settings.AcceptedTerms) throw new ConfigException("Accept the agreement to use Let's Encrypt.");
+        if (!int.TryParse(_port.Text, out var port)) throw new ConfigException("The port must be a number between 1 and 65535.");
+        return _control.UpdateLetsEncryptAsync(_settings with { Email = _email.Text?.Trim() ?? "", HttpPort = port, AcceptedTerms = _accept.IsChecked == true });
+    }
+}
+
+internal sealed class NewCertificateDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly CertificateSource _source;
+    private readonly TextBox _hosts = new() { AcceptsReturn = true, Height = 80 };
+
+    public NewCertificateDialog(ControlClient control, CertificateSource source) : base(source == CertificateSource.Local ? "Create Local Certificate" : "Create Let's Encrypt Certificate", 440)
+    {
+        (_control, _source) = (control, source);
+        SetBody(Ui.Column(8, Ui.Labeled("Host names, one per line:", _hosts), Ui.Text(source == CertificateSource.Local
+            ? "For development and private networks. Browsers only trust it after you choose Trust Local Certificates."
+            : "For public domain names that point to this machine.", color: "#555555")));
+        Opened += (_, _) => _hosts.Focus();
+    }
+
+    protected override Task SaveAsync() => _control.AddCertificateAsync(new(_source, (_hosts.Text ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)));
 }
 
 internal sealed class PathField : Grid
@@ -134,18 +229,20 @@ internal sealed class AddWebsiteDialog : Dialog
     private readonly TextBox _name = new() { Width = 220 };
     private readonly TextBox _pool = new() { Width = 220, IsEnabled = false };
     private readonly PathField _path = new("");
-    private readonly BindingFields _binding = new(new BindingConfig());
+    private readonly BindingFields _binding;
+    private readonly ComboBox _type = new() { ItemsSource = new[] { "Detect automatically", ".NET app", "Static files" }, SelectedIndex = 0, Width = 220 };
     private readonly CheckBox _start = new() { Content = "Start Website immediately", IsChecked = true };
 
     public SaveResult? Result { get; private set; }
 
-    public AddWebsiteDialog(ControlClient control) : base("Add Website", 480)
+    public AddWebsiteDialog(ControlClient control, ServerState state) : base("Add Website", 480)
     {
         _control = control;
+        _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
         SetBody(Ui.Column(12,
             Ui.Row(Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", _pool)),
-            Group("Content Directory", Ui.Labeled("Physical path:", _path)),
+            Group("Content Directory", Ui.Column(6, Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type))),
             Group("Binding", _binding), _start));
         Opened += (_, _) => _name.Focus();
     }
@@ -157,7 +254,7 @@ internal sealed class AddWebsiteDialog : Dialog
     };
 
     protected override async Task SaveAsync() =>
-        Result = await _control.AddSiteAsync(new(_name.Text?.Trim() ?? "", _path.Value, _binding.Read(), _start.IsChecked == true));
+        Result = await _control.AddSiteAsync(new(_name.Text?.Trim() ?? "", _path.Value, await _binding.ReadAsync(), _start.IsChecked == true, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, _ => null }));
 }
 
 internal sealed class BasicSettingsDialog : Dialog
@@ -166,6 +263,8 @@ internal sealed class BasicSettingsDialog : Dialog
     private readonly SiteConfig _site;
     private readonly TextBox _name;
     private readonly PathField _path;
+    private readonly ComboBox _type;
+    private readonly CheckBox _singlePage, _redirect;
 
     public SaveResult? Result { get; private set; }
 
@@ -174,10 +273,17 @@ internal sealed class BasicSettingsDialog : Dialog
         (_control, _site) = (control, site);
         _name = new() { Text = site.Name };
         _path = new(site.PhysicalPath);
-        SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }), Ui.Labeled("Physical path:", _path)));
+        _type = new() { ItemsSource = new[] { ".NET app", "Static files" }, SelectedIndex = (int)site.Type, Width = 220 };
+        _singlePage = new() { Content = "Single-page app: show index.html for unknown addresses", IsChecked = site.SinglePageApp, IsVisible = site.Type == SiteType.Static };
+        _redirect = new() { Content = "Redirect http visitors to https", IsChecked = site.RedirectToHttps, IsEnabled = site.RedirectToHttps || site.Bindings.Any(b => b.Protocol == "https") };
+        _type.SelectionChanged += (_, _) => _singlePage.IsVisible = _type.SelectedIndex == 1;
+        SetBody(Ui.Column(10, Ui.Labeled("Site name:", _name), Ui.Labeled("Application pool:", new TextBox { Text = site.ApplicationPool, IsEnabled = false }), Ui.Labeled("Physical path:", _path), Ui.Labeled("Content:", _type), _singlePage, _redirect));
     }
 
-    protected override async Task SaveAsync() => Result = await _control.UpdateSiteAsync(_site with { Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value });
+    protected override async Task SaveAsync() => Result = await _control.UpdateSiteAsync(_site with
+    {
+        Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value, Type = (SiteType)_type.SelectedIndex, SinglePageApp = _type.SelectedIndex == 1 && _singlePage.IsChecked == true, RedirectToHttps = _redirect.IsChecked == true,
+    });
 }
 
 internal sealed class EditBindingDialog : Dialog
@@ -185,13 +291,13 @@ internal sealed class EditBindingDialog : Dialog
     private readonly BindingFields _fields;
     private readonly Func<BindingConfig, Task> _save;
 
-    public EditBindingDialog(string title, BindingConfig binding, Func<BindingConfig, Task> save) : base(title, 410)
+    public EditBindingDialog(string title, ControlClient control, ServerState state, BindingConfig binding, Func<BindingConfig, Task> save) : base(title, 410)
     {
         _save = save;
-        SetBody(_fields = new BindingFields(binding));
+        SetBody(_fields = new BindingFields(control, state, binding));
     }
 
-    protected override Task SaveAsync() => _save(_fields.Read());
+    protected override async Task SaveAsync() => await _save(await _fields.ReadAsync());
 }
 
 /// <summary>The list of bindings. Every change is saved at once, as in the original.</summary>
@@ -203,14 +309,15 @@ internal sealed class SiteBindingsDialog : Dialog
         public string Host => Binding.Host;
         public int Port => Binding.Port;
         public string Address => Binding.Address;
+        public string Certificate => Binding.Certificate;
     }
 
     private readonly ControlClient _control;
-    private readonly DataGrid _list = Ui.List(("Type", "Type", 60), ("Host Name", "Host", 200), ("Port", "Port", 60), ("IP Address", "Address", 0));
+    private readonly DataGrid _list = Ui.List(("Type", "Type", 60), ("Host Name", "Host", 150), ("Port", "Port", 50), ("IP Address", "Address", 90), ("Certificate", "Certificate", 0));
     private readonly ObservableCollection<Item> _items;
     private SiteConfig _site;
 
-    public SiteBindingsDialog(ControlClient control, SiteConfig site) : base("Site Bindings", 600, canCancel: false, ok: "Close")
+    public SiteBindingsDialog(ControlClient control, SiteConfig site) : base("Site Bindings", 680, canCancel: false, ok: "Close")
     {
         (_control, _site) = (control, site);
         _items = [.. site.Bindings.Select(b => new Item(b))];
@@ -234,8 +341,14 @@ internal sealed class SiteBindingsDialog : Dialog
         SetBody(new Grid { ColumnDefinitions = new("*,Auto"), Children = { _list, buttons.At(0, 1) } });
     }
 
-    private void Edit(string title, BindingConfig start, Func<BindingConfig, IReadOnlyList<BindingConfig>> change) =>
-        _ = new EditBindingDialog(title, start, b => SaveAsync(change(b))).ShowDialog<bool?>(this);
+    private void Edit(string title, BindingConfig start, Func<BindingConfig, IReadOnlyList<BindingConfig>> change) => _ = EditAsync(title, start, change);
+
+    private async Task EditAsync(string title, BindingConfig start, Func<BindingConfig, IReadOnlyList<BindingConfig>> change)
+    {
+        // Fresh state, because an earlier edit in this window can have added a certificate.
+        try { await new EditBindingDialog(title, _control, await _control.GetStateAsync(), start, b => SaveAsync(change(b))).ShowDialog<bool?>(this); }
+        catch (ControlException e) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
+    }
 
     private async Task RemoveAsync(Item item)
     {
@@ -271,7 +384,7 @@ internal sealed class PoolSettingsDialog : Dialog
         var grid = new Grid { ColumnDefinitions = new("*,Auto"), RowDefinitions = new("Auto,Auto,Auto,Auto"), RowSpacing = 5 };
         (string, TextBox)[] rows = [("Rapid-fail protection: maximum failures", _failures), ("Rapid-fail protection: failure interval (minutes)", _minutes), ("Startup time limit (seconds)", _startup), ("Shutdown time limit (seconds)", _shutdown)];
         for (var i = 0; i < rows.Length; i++) { grid.Children.Add(Ui.Text(rows[i].Item1).At(i, 0)); grid.Children.Add(rows[i].Item2.At(i, 1)); }
-        SetBody(Ui.Column(12, Ui.Labeled("Environment variables, one NAME=value per line:", _variables), grid, Ui.Text("The app is recycled when you click OK.", color: "#555555")));
+        SetBody(Ui.Column(12, Ui.Labeled("Environment variables, one NAME=value per line:", _variables), grid, Ui.Text("The app is recycled when its environment variables change.", color: "#555555")));
     }
 
     private static TextBox Number(int value) => new() { Text = value.ToString(), Width = 80 };

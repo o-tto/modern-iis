@@ -9,8 +9,10 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.12" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.12" />
     <ProjectReference Include="../Becca/Becca.csproj" />
+    <ProjectReference Include="../Abby/Abby.csproj" />
     <!-- Referencing these programs places them next to Karen, who starts them. -->
     <ProjectReference Include="../Hank/Hank.csproj" />
     <ProjectReference Include="../Runkle/Runkle.csproj" />
+    <ProjectReference Include="../Atticus/Atticus.csproj" />
   </ItemGroup>
 </Project>

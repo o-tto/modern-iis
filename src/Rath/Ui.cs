@@ -35,7 +35,11 @@ internal static class Ui
         return button;
     }
 
-    public static StackPanel Labeled(string label, Control control) => Column(3, Text(label), control);
+    public static StackPanel Labeled(string label, Control control)
+    {
+        if (!double.IsNaN(control.Width)) control.HorizontalAlignment = HorizontalAlignment.Left;
+        return Column(3, Text(label), control);
+    }
 
     public static T At<T>(this T control, int row, int column, int columnSpan = 1) where T : Control
     {
@@ -65,6 +69,6 @@ internal static class Ui
     public static Uri Address(BindingConfig b)
     {
         var host = b.Host != "" ? b.Host.Replace("*.", "www.") : b.Address == "*" ? "localhost" : b.Address.Contains(':') ? $"[{b.Address}]" : b.Address;
-        return new Uri($"{b.Protocol}://{host}:{b.Port}/");
+        return new UriBuilder(b.Protocol, host, b.Port).Uri;
     }
 }

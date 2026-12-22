@@ -26,6 +26,8 @@ public sealed class MainWindow : Window
 
     private sealed record SiteRow(int Id, string Name, string Status, string Binding, string Path);
     private sealed record PoolRow(string Name, string Status, string Process, string Memory, string Identity, string Site, int Failures);
+    private sealed record CertificateRow(string Name, string Hosts, string IssuedBy, string Expires, string Status);
+    private sealed record HistoryRow(string Id, string Time, string Description);
     private sealed record EventRow(string Time, string Level, string Source, string Message);
     private sealed record OutputRow(string Time, string Kind, string Text);
 
@@ -45,6 +47,7 @@ public sealed class MainWindow : Window
     private ServerState? _state;
     private string? _connectionProblem;
     private OutputLine[] _output = [];
+    private HistoryItem[] _history = [];
     private bool _refreshing, _selectingInCode;
     private DataGrid? _list;
     private System.Collections.IList _rows = Array.Empty<object>();
@@ -105,7 +108,7 @@ public sealed class MainWindow : Window
         };
         var panes = new Grid
         {
-            ColumnDefinitions = new("220,4,*,4,200"), Margin = new Thickness(4),
+            ColumnDefinitions = new("210,4,*,4,232"), Margin = new Thickness(4),
             Children =
             {
                 Pane("Connections", _tree),
@@ -199,6 +202,7 @@ public sealed class MainWindow : Window
         {
             _state = await _control.GetStateAsync();
             _output = _location.Page == "output" && PoolOf(CurrentSite) is { } pool ? await _control.GetOutputAsync(pool.Config.Name) : [];
+            _history = _location.Page == "history" ? await _control.GetHistoryAsync() : [];
             _connectionProblem = null;
         }
         catch (ControlException e) { _state = null; _connectionProblem = e.Message; }
@@ -228,13 +232,16 @@ public sealed class MainWindow : Window
         {
             "server" => Features(
                 new("Application Pools", "pools", new("pools")), new("Sites", "globe", new("sites")),
-                new("Worker Processes", "workers", new("workers")), new("Event Log", "events", new("events"))),
+                new("Server Certificates", "certificate", new("certificates")), new("Worker Processes", "workers", new("workers")),
+                new("Configuration History", "history", new("history")), new("Event Log", "events", new("events"))),
             "site" => Features(
                 new("Console Output", "console", _location with { Page = "output" }), new("Event Log", "events", _location with { Page = "events" }),
                 new("Worker Process", "workers", _location with { Page = "workers" })),
             "sites" => _list = List(row => Go(new("site", ((SiteRow)row).Id)), ("Name", "Name", 150), ("ID", "Id", 40), ("Status", "Status", 120), ("Binding", "Binding", 190), ("Path", "Path", 0)),
             "pools" => _list = List(row => _ = EditPoolAsync(((PoolRow)row).Name), ("Name", "Name", 140), ("Status", "Status", 80), ("Process ID", "Process", 75), ("Identity", "Identity", 120), ("Website", "Site", 0), ("Recent failures", "Failures", 100)),
             "workers" => _list = List(null, ("Application Pool Name", "Name", 170), ("Process ID", "Process", 80), ("State", "Status", 90), ("Memory", "Memory", 100), ("Identity", "Identity", 0)),
+            "certificates" => _list = List(null, ("Name", "Name", 190), ("Issued To", "Hosts", 150), ("Issued By", "IssuedBy", 130), ("Expiration Date", "Expires", 100), ("Status", "Status", 0)),
+            "history" => _list = List(null, ("Time", "Time", 130), ("Change", "Description", 0)),
             "output" => _list = List(null, ("Time", "Time", 75), ("Stream", "Kind", 60), ("Text", "Text", 0)),
             _ => _list = List(row => _ = MessageDialog.ShowAsync(this, ((EventRow)row).Source, ((EventRow)row).Message), ("Time", "Time", 75), ("Level", "Level", 80), ("Source", "Source", 130), ("Message", "Message", 0)),
         };
@@ -304,7 +311,7 @@ public sealed class MainWindow : Window
         {
             "server" => ("server", $"{machine} Home"), "sites" => ("globe", "Sites"), "pools" => ("pools", "Application Pools"),
             "site" => ("globe", $"{site?.Config.Name} Home"), "workers" => ("workers", "Worker Processes"),
-            "output" => ("console", "Console Output"), _ => ("events", "Event Log"),
+            "output" => ("console", "Console Output"), "certificates" => ("certificate", "Server Certificates"), "history" => ("history", "Configuration History"), _ => ("events", "Event Log"),
         };
         _title.Children.Clear();
         _title.Children.AddRange([Icons.Get(icon, 34), Ui.Text(title, 19, color: "#1E395B")]);
@@ -366,6 +373,8 @@ public sealed class MainWindow : Window
             "sites" => _state.Sites.Select(s => new SiteRow(s.Config.Id, s.Config.Name, s.State + (s.Problem is null ? "" : " (problem)"), string.Join(", ", s.Config.Bindings.Select(Ui.Describe)), s.Config.PhysicalPath)).ToList(),
             "pools" => pools.Select(Row).Select(r => r with { Memory = "" }).ToList(), // not shown here, so it should not redraw the list
             "workers" => pools.Where(p => p.Pid is not null).Select(Row).ToList(),
+            "certificates" => _state.Certificates.Select(c => new CertificateRow(c.Config.Name, string.Join(", ", c.Config.Hosts), c.IssuedBy ?? "", c.Expires?.ToLocalTime().ToString("yyyy-MM-dd") ?? "", c.Problem ?? "Ready")).ToList(),
+            "history" => _history.Select(h => new HistoryRow(h.Id, h.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), h.Description)).ToList(),
             "output" => _output.Reverse().Select(l => new OutputRow(l.Time.ToLocalTime().ToString("HH:mm:ss"), l.IsError ? "Error" : "Output", l.Text)).ToList(),
             _ => _state.Events.Reverse().Where(e => site is null || e.Source == $"Hank ({site.Config.ApplicationPool})").Select(e => new EventRow(e.Time.ToLocalTime().ToString("HH:mm:ss"), e.Level, e.Source, e.Message)).ToList(),
         };
@@ -379,7 +388,7 @@ public sealed class MainWindow : Window
         _selectingInCode = false;
 
         PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", $"{p.MemoryBytes / 1024 / 1024:N0} MB", _state.Account, p.Site, p.RecentFailures);
-        static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, _ => row };
+        static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, CertificateRow c => c.Name, HistoryRow h => h.Id, _ => row };
     }
 
     // ---- Actions ----
@@ -397,6 +406,8 @@ public sealed class MainWindow : Window
             if (_location.Page is "site" or "sites" && site is not null) links.AddRange(SiteLinks(site));
             if (site is not null && _location.Page == "output") links.AddRange(PoolLinks(PoolOf(site)));
             if (_location.Page is "pools" or "workers") links.AddRange(PoolLinks(pool));
+            if (_location.Page == "certificates") links.AddRange(CertificateLinks((_list?.SelectedItem as CertificateRow)?.Name));
+            if (_location.Page == "history") links.AddRange(HistoryLinks(_list?.SelectedItem as HistoryRow));
         }
         // Rebuild only on a real change, so that a link never disappears under the mouse.
         var key = _location + string.Join('|', links.Select(l => $"{l.Text}/{l.Enabled}"));
@@ -465,11 +476,68 @@ public sealed class MainWindow : Window
         yield return new("Advanced Settings...", "settings", () => EditPoolAsync(name));
     }
 
+    private IEnumerable<ActionLink> CertificateLinks(string? selected)
+    {
+        var letsEncrypt = _state!.LetsEncrypt;
+        yield return new("Create Local Certificate...", "add", () => new NewCertificateDialog(_control, CertificateSource.Local).ShowDialog<bool?>(this));
+        yield return new("Create Let's Encrypt Certificate...", "add", async () =>
+        {
+            if (await LetsEncryptDialog.EnsureAcceptedAsync(this, _control, letsEncrypt)) await new NewCertificateDialog(_control, CertificateSource.LetsEncrypt).ShowDialog<bool?>(this);
+        });
+        if (selected is not null)
+        {
+            yield return ActionLink.Header("Certificate");
+            yield return new("Renew", "restart", () => _control.RenewCertificateAsync(selected));
+            yield return new("Remove", "remove", async () =>
+            {
+                if (await MessageDialog.AskAsync(this, "Confirm Remove", $"Are you sure you want to remove the certificate '{selected}'?")) await _control.RemoveCertificateAsync(selected);
+            });
+        }
+        yield return ActionLink.Header("Settings");
+        yield return new("Let's Encrypt Settings...", "settings", () => new LetsEncryptDialog(_control, letsEncrypt).ShowDialog<bool?>(this));
+        yield return new("Trust Local Certificates", "certificate", async () =>
+        {
+            if (!await MessageDialog.AskAsync(this, "Trust Local Certificates", "Browsers on your account will trust every certificate that this server makes. Do this only when this is your own server. Continue?")) return;
+            await MessageDialog.ShowAsync(this, "Trust Local Certificates", await LocalTrust.InstallAsync(await _control.GetAuthorityAsync()));
+        });
+        yield return new("Export Local Authority...", null, ExportAuthorityAsync);
+    }
+
+    /// <summary>For phones and other machines that should trust the local certificates too.</summary>
+    private async Task ExportAuthorityAsync()
+    {
+        var pem = await _control.GetAuthorityAsync();
+        using var file = await StorageProvider.SaveFilePickerAsync(new() { Title = "Export Local Authority", SuggestedFileName = "modern-iis-authority.crt" });
+        if (file is null) return;
+        try
+        {
+            await using var writer = new StreamWriter(await file.OpenWriteAsync());
+            await writer.WriteAsync(pem);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await MessageDialog.ShowAsync(this, "Export Local Authority", e.Message); }
+    }
+
+    private IEnumerable<ActionLink> HistoryLinks(HistoryRow? selected)
+    {
+        yield return new("Undo Last Change", "history", () => RestoreAsync(_history.FirstOrDefault()), _history.Length > 0);
+        if (selected is not null) yield return new("Go Back to Before This", null, () => RestoreAsync(_history.FirstOrDefault(h => h.Id == selected.Id)));
+        yield return ActionLink.Header("Configuration File");
+        yield return new("Reload File", "restart", _control.ReloadAsync);
+    }
+
+    private async Task RestoreAsync(HistoryItem? item)
+    {
+        if (item is null) return;
+        var newer = _history.TakeWhile(h => h.Id != item.Id).Count();
+        var question = newer == 0 ? $"Undo \"{item.Description}\"?" : $"Go back to before \"{item.Description}\"? This also undoes the {newer} change(s) after it.";
+        if (await MessageDialog.AskAsync(this, "Configuration History", question + " You can undo this step as well.")) await _control.RestoreAsync(item.Id);
+    }
+
     private Task Visit(Location target) { Go(target); return Task.CompletedTask; }
 
     private async Task AddSiteAsync()
     {
-        var dialog = new AddWebsiteDialog(_control);
+        var dialog = new AddWebsiteDialog(_control, _state!);
         if (await dialog.ShowDialog<bool?>(this) != true) return;
         await RefreshAsync();
         Go(new("site", dialog.Result!.SiteId));

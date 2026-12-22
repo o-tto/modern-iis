@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Certes" Version="4.1.0" />
+    <ProjectReference Include="../Becca/Becca.csproj" />
+  </ItemGroup>
+</Project>
