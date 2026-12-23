@@ -18,6 +18,7 @@
     <AvaloniaResource Include="Logo/logo.ico" />
     <EmbeddedResource Include="Logo/logo.png" LogicalName="logo.png" />
     <EmbeddedResource Include="Help/*.md" LogicalName="help/%(Filename).md" />
+    <EmbeddedResource Include="../../THIRD-PARTY-NOTICES.txt" LogicalName="licenses.txt" />
     <!-- The server, packed by build/release.proj. -->
     <EmbeddedResource Condition="'$(Payload)' != ''" Include="$(Payload).zip" LogicalName="payload.zip" />
     <EmbeddedResource Condition="'$(Payload)' != ''" Include="$(Payload).id" LogicalName="payload.id" />

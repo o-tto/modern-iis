@@ -99,7 +99,7 @@ public sealed partial class MainWindow : Window
         var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
         if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
         var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
-        var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nModern Integrated Internet Services: web server management the way it used to be.\n\nMade by a fan of Internet Information Services. Not made, supported or approved by Microsoft.", Logo.Get(56))) } };
+        var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_What's New", () => Help.Open("changelog")), MenuEntry("_Licenses", () => new LicensesWindow().Show()), MenuEntry("_About Modern IIS", () => _ = new AboutDialog().ShowDialog<bool?>(this)) } };
 
         if (Setup.IsPacked)
         {

@@ -23,7 +23,7 @@ internal static partial class Help
     [
         "getting-started", "websites", "bindings", "certificates", "application-pools", "github", "reverse-proxy", "path-rules", "redirects", "http-headers", "sign-in", "ip-restrictions", "limits",
         "static-files", "error-pages", "tasks", "notifications", "status-page", "dynamic-dns", "backup",
-        "trusted-proxies", "monitoring", "history", "components", "modules", "security", "troubleshooting",
+        "trusted-proxies", "monitoring", "history", "components", "modules", "security", "troubleshooting", "changelog",
     ];
 
     private static HelpWindow? _window;
@@ -115,7 +115,7 @@ internal static partial class Help
         return control;
     }
 
-    [GeneratedRegex(@"^## (.+?) \{#([a-z-]+)\}$")] private static partial Regex Section();
+    [GeneratedRegex(@"^## (.+?) \{#([a-z0-9-]+)\}$")] private static partial Regex Section();
     [GeneratedRegex(@"^(\d+)\. (.+)$")] private static partial Regex Step();
 
     private static Article Load(string id)

@@ -7,10 +7,14 @@ public sealed partial class HelpTests
 {
     private static readonly string Manager = Path.GetFullPath(Path.Combine(TestServer.SampleApp, "../../../../../src/Rath"));
 
-    [GeneratedRegex(@"^## .+ \{#([a-z-]+)\}$", RegexOptions.Multiline)] private static partial Regex Section();
+    [GeneratedRegex(@"^## .+ \{#([a-z0-9-]+)\}$", RegexOptions.Multiline)] private static partial Regex Section();
     [GeneratedRegex(@"\]\(([^)]+)\)")] private static partial Regex Link();
     [GeneratedRegex(@"""([a-z]+(?:-[a-z]+)*#[a-z-]+)""")] private static partial Regex Topic();
     [GeneratedRegex(@"help: ""([a-z-]+)""|Help\.Open\(""([a-z-]+)""\)|, ""([a-z-]+)""\),\r?$", RegexOptions.Multiline)] private static partial Regex Article();
+
+    /// <summary>So that nobody publishes a version without telling what is new.</summary>
+    [Fact]
+    public void This_version_is_in_the_changelog() => Assert.Contains($"## Version {Release.Own} {{#", File.ReadAllText(Path.Combine(Manager, "Help", "changelog.md")));
 
     [Fact]
     public void Every_help_icon_and_link_leads_somewhere()
