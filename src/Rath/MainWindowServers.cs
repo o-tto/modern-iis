@@ -28,6 +28,8 @@ public sealed partial class MainWindow
 
     private async Task ConnectAsync()
     {
+        // Afterwards the window shows the new server, and work that is not done yet would go on there.
+        if (_running > 1) { _status.Text = $"Wait until the work on {_server.Title} is done."; return; }
         var dialog = new ConnectDialog([.. _servers.Select(s => s.Remote?.Address).OfType<RemoteAddress>()]);
         if (await dialog.ShowDialog<bool?>(this) != true) return;
         var server = new Connection(dialog.Result!.Control);
