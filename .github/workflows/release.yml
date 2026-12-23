@@ -19,6 +19,7 @@ jobs:
         include:
           - { os: windows-latest, rid: win-x64, file: ModernIIS.exe }
           - { os: ubuntu-latest, rid: linux-x64, file: ModernIIS }
+          - { os: ubuntu-24.04-arm, rid: linux-arm64, file: ModernIIS-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -69,5 +70,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" --verify-tag --draft --title "Modern IIS ${TAG#v}" --generate-notes files/win-x64/ModernIIS.exe files/linux-x64/ModernIIS
+          gh release create "$TAG" --verify-tag --draft --title "Modern IIS ${TAG#v}" --generate-notes files/win-x64/ModernIIS.exe files/linux-x64/ModernIIS files/linux-arm64/ModernIIS-arm64
           gh release edit "$TAG" --draft=false --latest

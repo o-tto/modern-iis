@@ -90,7 +90,7 @@ Gives a website a temporary address on the internet, for example to show it to s
 - The address is copied, and is also under the title of the website. After an hour it stops working. **Stop Sharing** does that earlier.
 - The traffic goes through the free service `localhost.run`, which can read it. Do not use it for private data.
 - Everybody who knows the address can open the website. A [sign-in](sign-in) still counts, and so do [IP address restrictions](ip-restrictions).
-- It needs the OpenSSH client, which is part of Windows and Linux Mint.
+- It needs the OpenSSH client, which is part of Windows, Linux Mint and Fedora.
 
 ## QR code {#qr}
 

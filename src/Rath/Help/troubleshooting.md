@@ -48,6 +48,11 @@ On Linux Mint and Ubuntu, when the firewall is on:
 
     sudo ufw allow 80,443/tcp
 
+On Fedora:
+
+    sudo firewall-cmd --permanent --add-port=80/tcp --add-port=443/tcp
+    sudo firewall-cmd --reload
+
 Also check these:
 
 - The binding uses **All Unassigned**, and not `127.0.0.1`.

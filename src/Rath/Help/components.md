@@ -22,7 +22,7 @@ Install updates soon when the server is on the internet. .NET is inside Modern I
 
 ## Git, .NET SDK and Node.js {#tools}
 
-Only needed to build [websites from GitHub](github). **Install** gets them with winget on Windows and with apt on Linux. On Linux, **Access lists** is there too: it lets websites run from your home folder.
+Only needed to build [websites from GitHub](github). **Install** gets them with winget on Windows and with apt or dnf on Linux. On Linux, **Access lists** is there too: it lets websites run from your home folder.
 
 ## Remove Modern IIS {#remove}
 

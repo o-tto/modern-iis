@@ -135,6 +135,6 @@ public static class InstalledService
             process.WaitForExit();
             return process.ExitCode == 0 ? output : throw new IOException(error.Result.Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { throw new IOException($"The program {program} is missing. Install it with: sudo apt install acl"); }
+        catch (System.ComponentModel.Win32Exception) { throw new IOException($"The program {program} is missing. Install it with: {LinuxPackages.Command("acl")}"); }
     }
 }

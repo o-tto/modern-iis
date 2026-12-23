@@ -207,7 +207,7 @@ internal sealed partial class Sharing(EventLog events, Accounts accounts, Action
         Stop(site.Id);
         var program = Environment.GetEnvironmentVariable("MODERNIIS_SSH") is { Length: > 0 } own ? own
             : OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe") : "/usr/bin/ssh";
-        if (!File.Exists(program)) throw new ConfigException("Sharing needs the OpenSSH client, which is not installed on this machine. " + (OperatingSystem.IsWindows() ? "Add it in the Windows settings, under Optional features." : "Install it with: sudo apt install openssh-client"));
+        if (!File.Exists(program)) throw new ConfigException("Sharing needs the OpenSSH client, which is not installed on this machine. " + (OperatingSystem.IsWindows() ? "Add it in the Windows settings, under Optional features." : "Install it with: " + LinuxPackages.Command("openssh-client", "openssh-clients")));
         var share = new Share { Site = site.Id, Port = Pool.FreePort(), Until = DateTimeOffset.Now + Duration };
         _shares[site.Id] = share;
         publish();

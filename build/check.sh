@@ -11,7 +11,8 @@ if [ "${OS:-}" = Windows_NT ]; then
   data=$(cygpath -m "$LOCALAPPDATA")/ModernIIS; www=$(cygpath -m "$USERPROFILE")/modern-iis-check; installed=$(cygpath -m "$ProgramData")/ModernIIS
   crash() { taskkill //F //IM ModernIIS.Karen.exe >/dev/null; }
 else
-  program=release/linux-x64/ModernIIS; chmod +x "$program"
+  if [ "$(uname -m)" = aarch64 ]; then program=release/linux-arm64/ModernIIS-arm64; else program=release/linux-x64/ModernIIS; fi
+  chmod +x "$program"
   user=${SUDO_UID:-$(id -u)}
   data=$HOME/.local/share/modern-iis; www=$HOME/modern-iis-check; installed=/var/lib/modern-iis
   crash() { systemctl kill --signal=KILL --kill-whom=main modern-iis; }

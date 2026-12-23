@@ -17,6 +17,15 @@ public sealed class UpdateTests : IDisposable
     [InlineData(null, null)]
     public void Only_full_versions_count(string? text, string? expected) => Assert.Equal(expected, Release.ParseVersion(text)?.ToString());
 
+    /// <summary>The names that build/release.proj makes and the release workflow publishes.</summary>
+    [Fact]
+    public void Every_system_gets_its_own_file()
+    {
+        Assert.Equal("ModernIIS.exe", Release.FileNameFor(windows: true, System.Runtime.InteropServices.Architecture.X64));
+        Assert.Equal("ModernIIS", Release.FileNameFor(windows: false, System.Runtime.InteropServices.Architecture.X64));
+        Assert.Equal("ModernIIS-arm64", Release.FileNameFor(windows: false, System.Runtime.InteropServices.Architecture.Arm64));
+    }
+
     private static string Answer(string tag = "v1.10.0", string host = "github.com", string digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", string name = "ModernIIS.exe") =>
         $$"""{ "tag_name": "{{tag}}", "assets": [{ "name": "{{name}}", "size": 100, "digest": "{{digest}}", "browser_download_url": "https://{{host}}/o/r/ModernIIS.exe" }] }""";
 

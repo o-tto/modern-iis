@@ -12,7 +12,11 @@
     <!-- From https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json -->
     <Hash>83b3fb5c730d118e3dfc23b3ec3bc52b3340bf793a73ed16c1e4d15fc8baf85ebe4b4d52f5ca2dc542dda67a55c060bc8911204ba2f3217d4b644b966cf1aa72</Hash>
     <Hash Condition="'$(Windows)' == 'true'">f269067d5c062825b6fde8a098fe04454827dc33f61a553214526b436199d717dd800e601e4c357deb49662614ce30a1cc7e809b6d12ee0e6c8bacf94beb6c8f</Hash>
+    <Hash Condition="'$(Rid)' == 'linux-arm64'">8f7b6d3350e9c7387fa55dc8deb19c8a797462714d38343f016ef6c388cc78c38bc9fc5dfa5e317f2098dcd968a43dd1792dfdcdf25d29bd1587e6b1fbd3d0f6</Hash>
     <Exe Condition="'$(Windows)' == 'true'">.exe</Exe>
+    <!-- The manager looks for these names when it updates; see Release.cs. -->
+    <File>ModernIIS$(Exe)</File>
+    <File Condition="'$(Rid)' == 'linux-arm64'">ModernIIS-arm64</File>
     <Common>-c Release -r $(Rid) -v quiet --nologo -p:DebugType=none</Common>
     <Common Condition="'$(Version)' != ''">$(Common) -p:Version=$(Version)</Common>
   </PropertyGroup>
@@ -20,6 +24,7 @@
   <Target Name="All">
     <MSBuild Condition="'$(Rid)' == ''" Projects="$(MSBuildThisFileFullPath)" Targets="One" Properties="Rid=win-x64" />
     <MSBuild Condition="'$(Rid)' == ''" Projects="$(MSBuildThisFileFullPath)" Targets="One" Properties="Rid=linux-x64" />
+    <MSBuild Condition="'$(Rid)' == ''" Projects="$(MSBuildThisFileFullPath)" Targets="One" Properties="Rid=linux-arm64" />
     <CallTarget Condition="'$(Rid)' != ''" Targets="One" />
   </Target>
 
@@ -40,7 +45,7 @@
     <GetFileHash Files="$(Work)/payload.zip" Algorithm="SHA256"><Output TaskParameter="Hash" PropertyName="PayloadId" /></GetFileHash>
     <WriteLinesToFile File="$(Work)/payload.id" Lines="$(PayloadId)" Overwrite="true" />
     <Exec Command="dotnet publish &quot;$(Root)/src/Rath&quot; $(Common) --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Payload=&quot;$(Work)/payload&quot; -o &quot;$(Work)/manager&quot;" />
-    <Copy SourceFiles="$(Work)/manager/ModernIIS.Rath$(Exe)" DestinationFiles="$(OutFolder)/ModernIIS$(Exe)" />
-    <Message Importance="high" Text="Made $(OutFolder)/ModernIIS$(Exe)" />
+    <Copy SourceFiles="$(Work)/manager/ModernIIS.Rath$(Exe)" DestinationFiles="$(OutFolder)/$(File)" />
+    <Message Importance="high" Text="Made $(OutFolder)/$(File)" />
   </Target>
 </Project>

@@ -43,7 +43,7 @@ internal static class LocalTrust
             }
             return $"Chrome, Chromium and {profiles.Count} Firefox profile(s) of this account now trust the local certificates. Restart your browser to see the effect.";
         }
-        catch (Win32Exception) { return "The tool that adds certificates to browsers is not installed. Run this command and try again:\n\nsudo apt install libnss3-tools"; }
+        catch (Win32Exception) { return "The tool that adds certificates to browsers is not installed. Run this command and try again:\n\n" + ModernIIS.Becca.LinuxPackages.Command("libnss3-tools", "nss-tools"); }
         catch (InvalidOperationException e) { return "The local certificates could not be added to the browsers: " + e.Message; }
         finally { File.Delete(file); }
     }

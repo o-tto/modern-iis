@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace ModernIIS.Becca;
@@ -12,7 +13,8 @@ public sealed record Release(Version Version, Uri Download, string Sha256, long 
 
     /// <summary>Such as 1.2.0. This is the version of all parts, because they are built together.</summary>
     public static Version Own { get; } = Short(typeof(Release).Assembly.GetName().Version!);
-    public static string FileName => OperatingSystem.IsWindows() ? "ModernIIS.exe" : "ModernIIS";
+    public static string FileName => FileNameFor(OperatingSystem.IsWindows(), RuntimeInformation.ProcessArchitecture);
+    public static string FileNameFor(bool windows, Architecture processor) => windows ? "ModernIIS.exe" : processor == Architecture.Arm64 ? "ModernIIS-arm64" : "ModernIIS";
 
     /// <summary>Null for anything that is not three numbers, with or without the "v" of a tag.</summary>
     public static Version? ParseVersion(string? text) => Version.TryParse(text?.Trim().TrimStart('v'), out var version) && version is { Build: >= 0, Revision: -1 } ? version : null;

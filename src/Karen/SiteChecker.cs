@@ -219,12 +219,20 @@ internal static class Firewall
     private const string Rule = "Modern IIS";
     private static string Netsh => Path.Combine(Environment.SystemDirectory, "netsh.exe");
     private static readonly string[] Ufw = ["/usr/sbin/ufw", "/sbin/ufw"];
+    /// <summary>The firewall of Fedora.</summary>
+    private static readonly string[] Firewalld = ["/usr/bin/firewall-cmd", "/bin/firewall-cmd"];
 
     public static async Task<CheckItem> CheckAsync(IReadOnlyList<int> ports)
     {
         const string title = "Firewall", closed = "The firewall of this computer may keep other computers out. Choose Open the Firewall.", help = "troubleshooting#unreachable";
         if (OperatingSystem.IsWindows())
             return (await RunAsync(Netsh, "advfirewall", "firewall", "show", "rule", $"name={Rule}")).Code == 0 ? new(CheckLevel.Good, title, "It lets visitors of Modern IIS in.") : new(CheckLevel.Warning, title, closed, help);
+        if (await FirewalldAsync() is { } firewalld)
+        {
+            if (!Environment.IsPrivilegedProcess) return new(CheckLevel.Warning, title, "Only an installed Modern IIS can look at the firewall.", help);
+            foreach (var port in ports) if ((await RunAsync(firewalld, $"--query-port={port}/tcp")).Code != 0) return new(CheckLevel.Warning, title, closed, help);
+            return new(CheckLevel.Good, title, "The ports of this site are open.");
+        }
         if (Ufw.FirstOrDefault(File.Exists) is not { } ufw) return new(CheckLevel.Good, title, "No firewall was found on this computer.");
         if (!Environment.IsPrivilegedProcess) return new(CheckLevel.Warning, title, "Only an installed Modern IIS can look at the firewall.", help);
         var (_, text) = await RunAsync(ufw, "status");
@@ -244,9 +252,20 @@ internal static class Firewall
             if (code != 0) throw new ConfigException("The firewall was not changed: " + text.Trim());
             return;
         }
+        if (await FirewalldAsync() is { } firewalld)
+        {
+            // Once for now, and once for after a restart.
+            foreach (var port in ports)
+                foreach (string[] when in new string[][] { [], ["--permanent"] })
+                    if (await RunAsync(firewalld, [.. when, $"--add-port={port}/tcp"]) is { Code: not 0 } refused) throw new ConfigException("The firewall was not changed: " + refused.Text.Trim());
+            return;
+        }
         var ufw = Ufw.FirstOrDefault(File.Exists) ?? throw new ConfigException("No firewall was found on this computer, so there is nothing to open.");
         foreach (var port in ports) if (await RunAsync(ufw, "allow", $"{port}/tcp") is { Code: not 0 } failed) throw new ConfigException("The firewall was not changed: " + failed.Text.Trim());
     }
+
+    /// <summary>Null when it is not there or switched off.</summary>
+    private static async Task<string?> FirewalldAsync() => Firewalld.FirstOrDefault(File.Exists) is { } program && (await RunAsync(program, "--state")).Code == 0 ? program : null;
 
     private static async Task<(int Code, string Text)> RunAsync(string program, params string[] arguments)
     {

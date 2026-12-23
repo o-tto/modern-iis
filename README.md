@@ -10,10 +10,10 @@ The IIS you remember, for modern .NET apps, on Windows and Linux. Put your publi
 
 ## Install
 
-There is one file, for Windows and for Linux with systemd, such as Linux Mint. Nothing else is needed; .NET is inside.
+There is one file for your system: Windows, or Linux with systemd, such as Linux Mint, Ubuntu or Fedora. Nothing else is needed; .NET is inside.
 
 - **Windows:** open `ModernIIS.exe`.
-- **Linux:** open `ModernIIS`. After a download, first allow it to run: right-click, **Properties > Permissions**, or `chmod +x ModernIIS`.
+- **Linux:** open `ModernIIS`, or `ModernIIS-arm64` on a computer with an ARM processor, such as a Raspberry Pi. After a download, first allow it to run: right-click, **Properties > Permissions**, or `chmod +x` and the name of the file.
 
 The manager opens at once and shows **Components**: what is installed and what is running. Choose **Install** next to the server, and give permission once. It tells where everything goes, and whether it updates something that is already there, before it does anything. In a terminal, `ModernIIS --install` does the same. The server then runs in the background and starts together with the computer, before anybody signs in. The manager is in the menu of your system, so you can delete the file.
 
@@ -63,8 +63,8 @@ With `run.cmd` or `run.sh` nothing is separated: everything runs as you. That is
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
-- `dotnet msbuild build/release.proj` makes both files, in the folder `release`.
-- To publish a version, push a tag: `git tag v1.2.0`, then `git push origin v1.2.0`. GitHub tests it, makes both files, and installs, updates and removes them on Windows and Linux. Only when all of that works, they appear under **Releases**. The button **Run workflow** does the same without publishing.
+- `dotnet msbuild build/release.proj` makes all files, in the folder `release`.
+- To publish a version, push a tag: `git tag v1.2.0`, then `git push origin v1.2.0`. GitHub tests it, makes the files, and installs, updates and removes them on Windows and Linux. Only when all of that works, they appear under **Releases**. The button **Run workflow** does the same without publishing.
 - `run.cmd` or `./run.sh` runs it without installing, for working on Modern IIS itself. The sites stop when you sign out.
 
 ## What works

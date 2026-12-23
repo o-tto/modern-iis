@@ -241,7 +241,7 @@ internal static class Setup
         using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, c => c.Cancel = true);
         using var hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, c => c.Cancel = true);
         CheckFirst(userData);
-        if (!Windows && !Directory.Exists("/run/systemd/system")) throw new SetupException("Modern IIS needs a Linux with systemd, such as Linux Mint or Ubuntu.");
+        if (!Windows && !Directory.Exists("/run/systemd/system")) throw new SetupException("Modern IIS needs a Linux with systemd, such as Linux Mint, Ubuntu or Fedora.");
         string fresh = Path.Combine(Folder, "new"), old = Path.Combine(Folder, "old");
         Directory.CreateDirectory(Folder);
         foreach (var rest in new[] { fresh, old }) if (Directory.Exists(rest)) TryDelete(rest);
@@ -362,6 +362,8 @@ internal static class Setup
             Sc("sdset", name, "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)" + $"(A;;CCLCSWRPWPLOCRRC;;;{user})");
             return;
         }
+        // Fedora limits a service whose file is not marked as a program. A failure is no problem: if it matters, the server does not start, and the setup tells that.
+        if (File.Exists("/sys/fs/selinux/enforce")) Start("chcon", out _, "-t", "bin_t", karen);
         // "on-failure" leaves a server alone that was stopped in the manager, and never gives up on one that crashed.
         File.WriteAllText(InstalledService.UnitFile, $"""
             [Unit]

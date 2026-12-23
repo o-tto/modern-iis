@@ -10,7 +10,7 @@ namespace ModernIIS.Rath;
 /// <summary>What this computer needs, whether it is there, and a button for what is missing.</summary>
 internal sealed class ComponentsPage : ScrollViewer
 {
-    /// <param name="Package">The name for winget on Windows and for apt on Linux.</param>
+    /// <param name="Package">The name for winget on Windows and for apt or dnf on Linux.</param>
     private sealed record Tool(string Name, string Purpose, string Package, Func<bool> IsInstalled);
 
     private static readonly bool Windows = OperatingSystem.IsWindows();
@@ -115,10 +115,11 @@ internal sealed class ComponentsPage : ScrollViewer
     private async Task InstallAsync(Tool tool)
     {
         var window = (Window)TopLevel.GetTopLevel(this)!;
-        var source = Windows ? "winget, which accepts the license of the maker for you" : "apt";
+        var source = Windows ? "winget, which accepts the license of the maker for you" : LinuxPackages.Tool;
         if (!await MessageDialog.AskAsync(window, "Install " + tool.Name, $"This installs {tool.Name} with {source}. It can take a few minutes. Continue?")) return;
         var start = Windows
             ? new ProcessStartInfo("winget", ["install", "--id", tool.Package, "--exact", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+            : LinuxPackages.UsesDnf ? new ProcessStartInfo("pkexec", ["dnf", "install", "--assumeyes", tool.Package])
             : new ProcessStartInfo("pkexec", ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "--yes", tool.Package]);
         (start.UseShellExecute, start.CreateNoWindow, start.RedirectStandardOutput, start.RedirectStandardError) = (false, true, true, true);
         try
@@ -144,7 +145,7 @@ internal sealed class ComponentsPage : ScrollViewer
 
     private static bool HasSdk()
     {
-        string[] roots = Windows ? [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet")] : ["/usr/lib/dotnet", "/usr/share/dotnet", "/usr/local/share/dotnet", "/opt/dotnet"];
+        string[] roots = Windows ? [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet")] : ["/usr/lib/dotnet", "/usr/lib64/dotnet", "/usr/share/dotnet", "/usr/local/share/dotnet", "/opt/dotnet"];
         return roots.Select(r => Path.Combine(r, "sdk")).Where(Directory.Exists).SelectMany(Directory.GetDirectories).Any(d => Path.GetFileName(d).StartsWith("10.", StringComparison.Ordinal));
     }
 }

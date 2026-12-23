@@ -19,7 +19,7 @@ internal static class Dotnet
             .. (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(ResolveFromPath),
             .. OperatingSystem.IsWindows()
                 ? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet") }
-                : ["/usr/lib/dotnet", "/usr/share/dotnet", "/usr/local/share/dotnet", "/opt/dotnet"],
+                : ["/usr/lib/dotnet", "/usr/lib64/dotnet", "/usr/share/dotnet", "/usr/local/share/dotnet", "/opt/dotnet"],
             Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..")),
         ];
         return [.. candidates.OfType<string>().Where(c => c != "" && File.Exists(Path.Combine(c, FileName)) && Directory.Exists(Path.Combine(c, "shared"))).Distinct()];
