@@ -430,6 +430,7 @@ internal static class Setup
         var program = Path.Combine(Folder, ProgramName);
         if (!OperatingSystem.IsWindows())
         {
+            Directory.CreateDirectory(Path.GetDirectoryName(DesktopFile)!); // a server without a desktop does not have it
             File.WriteAllText(DesktopFile, $"[Desktop Entry]\nType=Application\nName=Modern IIS Manager\nComment=Manage the websites on this computer\nExec={program}\nIcon={Path.Combine(Folder, Picture)}\nCategories=Development;Network;System;\nTerminal=false\n");
             return;
         }
@@ -473,7 +474,7 @@ internal static class Setup
             Start(Path.Combine(Environment.SystemDirectory, "netsh.exe"), out _, "advfirewall", "firewall", "delete", "rule", "name=Modern IIS");
             Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(WindowsUninstall, throwOnMissingSubKey: false);
         }
-        else File.Delete(DesktopFile);
+        else if (File.Exists(DesktopFile)) File.Delete(DesktopFile);
         foreach (var part in Parts.Append("new").Concat(Directory.GetDirectories(Folder, "old-*").Select(d => Path.GetFileName(d))))
         {
             var path = Path.Combine(Folder, part);

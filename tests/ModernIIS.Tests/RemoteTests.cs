@@ -80,7 +80,7 @@ public sealed class RemoteTests : IDisposable
         // With a quote in the name, which must not end the command.
         var folder = Path.Combine(_folder, "it's here");
         Assert.Null(await remote.HasAccessAsync(Path.Combine(_folder, "nowhere"), "nobody"));
-        Assert.NotNull(await remote.HasAccessAsync(folder, "nobody"));
+        Assert.False(await remote.HasAccessAsync(folder, "nobody")); // only this user can open the folder above it
 
         await server.Control.ShutdownAsync();
         await remote.ConnectAsync(null);

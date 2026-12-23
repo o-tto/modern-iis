@@ -15,3 +15,6 @@ docker run -d --name modern-iis-check --privileged --tmpfs /run --tmpfs /tmp -p 
 trap 'docker exec modern-iis-check journalctl -u modern-iis --no-pager -n 40 || true; docker rm -f modern-iis-check >/dev/null' EXIT
 for _ in $(seq 1 60); do docker exec modern-iis-check systemctl is-active -q ssh && break; sleep 0.5; done
 MODERNIIS_CHECK_PACKAGE=$package dotnet test tests/ModernIIS.Tests -c Release --filter "FullyQualifiedName~RemoteTests" --logger "console;verbosity=normal"
+# Also there it can be removed, without a desktop.
+docker exec modern-iis-check /opt/modern-iis/ModernIIS --uninstall --yes
+if docker exec modern-iis-check test -e /opt/modern-iis/version.txt; then echo "It is still there after removing it."; exit 1; fi

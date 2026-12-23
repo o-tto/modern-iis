@@ -10,7 +10,7 @@ namespace ModernIIS.Becca;
 /// <param name="Name">What the manager shows. Empty shows the host.</param>
 public sealed partial record RemoteAddress(string Host, string User = "root", int Port = 22, string Name = "")
 {
-    public string Title => Name != "" ? Name : Host;
+    [System.Text.Json.Serialization.JsonIgnore] public string Title => Name != "" ? Name : Host;
 
     // Neither may look like an option of ssh, such as -oProxyCommand.
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")] private static partial Regex UserName();
@@ -142,7 +142,9 @@ public sealed partial class RemoteServer : IDisposable
     }
 
     /// <summary>Whether a site with this account can use the folder on that server. Null when the folder is not there.</summary>
-    public async Task<bool?> HasAccessAsync(string folder, string account) => (await RunAsync($"{Folder}/server/ModernIIS.Karen --access {Quote(folder)} {Quote(account)}")).Trim() switch { "yes" => true, "no" => false, _ => null };
+    public async Task<bool?> HasAccessAsync(string folder, string account) => (await RunAsync($"{Folder}/server/ModernIIS.Karen --access {Quote(folder)} {Quote(account)}"))
+        .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() switch // the profile of the user may print something first
+        { "yes" => true, "no" => false, _ => null };
     public Task GiveAccessAsync(string folder, string account) => RunAsync($"{Folder}/server/ModernIIS.Karen --give-access {Quote(folder)} {Quote(account)}", limit: TimeSpan.FromMinutes(5));
 
     // ---- ssh ----

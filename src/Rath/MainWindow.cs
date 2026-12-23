@@ -603,7 +603,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(button, link.Tip);
         ToolTip.SetShowOnDisabled(button, true);
         // The newest version of this link, which holds the current settings of the site.
-        button.Click += (_, _) => _ = RunAsync(_currentLinks[index].Run!);
+        button.Click += async (_, _) => await RunAsync(_currentLinks[index].Run!);
         return button;
     }
 
