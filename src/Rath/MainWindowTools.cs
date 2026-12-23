@@ -56,7 +56,7 @@ public sealed partial class MainWindow
 
     private System.Collections.IList? ToolRows() => _location.Page switch
     {
-        "requests" => _requests.OrderByDescending(r => r.Time).Select(r => new RequestRow(r.Time.ToLocalTime().ToString("HH:mm:ss"), r.Address, r.Method, r.Host + r.Path, r.Status, Duration(r.Milliseconds), Size(r.Bytes), r.Milliseconds >= 1000, r)).ToList(),
+        "requests" => _requests.OrderByDescending(r => r.Time).Select(r => new RequestRow(r.Time.ToLocalTime().ToString("HH:mm:ss"), r.Address, r.Method, r.Host + r.Path, r.Status, Duration(r.Milliseconds), Size(r.Bytes), r.Milliseconds >= 1000 && !r.StaysOpen, r)).ToList(),
         "slowest" => _slowest.Select(p => new PageRow(p.Path, p.Requests.ToString("N0"), p.Errors.ToString("N0"), Duration(p.Average), Duration(p.Slowest))).ToList(),
         "errors" => _errors.Select(e => new ErrorRow(e.Count.ToString("N0"), Moment(e.Last), Moment(e.First), e.Text)).ToList(),
         "tasks" => _state!.Tasks.Select(t => new TaskRow(t.Config.Name, _state.Sites.FirstOrDefault(s => s.Config.Id == t.Config.SiteId)?.Config.Name ?? "", t.Config.Command != "" ? t.Config.Command : "Visit " + t.Config.Path,
@@ -67,7 +67,7 @@ public sealed partial class MainWindow
     private static string Moment(DateTimeOffset time) => time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
     private static string Duration(double ms) => ms >= 1000 ? $"{ms / 1000:N1} s" : $"{ms:N0} ms";
     private static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024.0 / 1024:N1} MB" : bytes >= 1024 ? $"{bytes / 1024.0:N0} KB" : $"{bytes} B";
-    private static string Details(RequestEntry r) => $"{r.Method} {r.Host}{r.Path}\n\nTime: {Moment(r.Time)}\nVisitor: {r.Address}{(r.User == "" ? "" : $" ({r.User})")}\nStatus: {r.Status}\nDuration: {Duration(r.Milliseconds)}\nSize: {Size(r.Bytes)}{(r.Agent == "" ? "" : $"\nBrowser: {r.Agent}")}{(r.Referer == "" ? "" : $"\nCame from: {r.Referer}")}";
+    private static string Details(RequestEntry r) => $"{r.Method} {r.Host}{r.Path}\n\nTime: {Moment(r.Time)}\nVisitor: {r.Address}{(r.User == "" ? "" : $" ({r.User})")}\nStatus: {r.Status}\nDuration: {Duration(r.Milliseconds)}{(r.StaysOpen ? " (the connection stayed open)" : "")}\nSize: {Size(r.Bytes)}{(r.Agent == "" ? "" : $"\nBrowser: {r.Agent}")}{(r.Referer == "" ? "" : $"\nCame from: {r.Referer}")}";
 
     // ---- Site ----
 
@@ -99,9 +99,9 @@ public sealed partial class MainWindow
         yield return new("Security Check", "restrict", () => SecurityAsync(config), Tip: "Looks at what makes this website easy to attack.");
         yield return new("Open the Firewall", "unlock", async () =>
         {
-            if (!await MessageDialog.AskAsync(this, "Open the Firewall", _server.Remote is null && OperatingSystem.IsWindows() ? "Other computers can then reach all websites on this server. Continue?" : "Other computers can then reach the ports of this website. Continue?")) return;
+            if (!await MessageDialog.AskAsync(this, "Open the Firewall", config.HomeOnly ? "Computers in the home network can then reach this website, and others cannot. Continue?" : _server.Remote is null && OperatingSystem.IsWindows() ? "Other computers can then reach all websites on this server. Continue?" : "Other computers can then reach the ports of this website. Continue?")) return;
             await _control.OpenFirewallAsync(config.Id);
-            await MessageDialog.ShowAsync(this, "Open the Firewall", "The firewall of the server now lets visitors in.");
+            await MessageDialog.ShowAsync(this, "Open the Firewall", config.HomeOnly ? "The firewall of the server now lets the home network in." : "The firewall of the server now lets visitors in.");
         }, Tip: "Lets visitors on other computers in.");
         yield return ActionLink.Header("Share and Copy");
         var share = _state!.Shares.FirstOrDefault(s => s.SiteId == config.Id);

@@ -23,7 +23,7 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
         public long Written;
         public bool Full;
     }
-    private sealed class PathTotal { public long Count, Errors; public double Total, Slowest; }
+    private sealed class PathTotal { public long Count, Timed, Errors; public double Total, Slowest; }
 
     public void Add(IReadOnlyList<RequestEntry> entries, long skipped)
     {
@@ -40,8 +40,12 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
                     var path = PathOf(entry.Path);
                     if (!site.Paths.TryGetValue(path, out var total)) { if (site.Paths.Count >= MaxPaths) path = "(other addresses)"; if (!site.Paths.TryGetValue(path, out total)) site.Paths[path] = total = new(); }
                     total.Count++;
-                    total.Total += entry.Milliseconds;
-                    total.Slowest = Math.Max(total.Slowest, entry.Milliseconds);
+                    if (!entry.StaysOpen)
+                    {
+                        total.Timed++;
+                        total.Total += entry.Milliseconds;
+                        total.Slowest = Math.Max(total.Slowest, entry.Milliseconds);
+                    }
                     if (entry.Status >= 500) total.Errors++;
                 }
                 try { Write(site, group); }
@@ -96,7 +100,7 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
 
     public PageStatistics[] Pages(int site)
     {
-        lock (_lock) return _sites.TryGetValue(site, out var log) ? [.. log.Paths.Select(p => new PageStatistics(p.Key, p.Value.Count, p.Value.Errors, p.Value.Total / p.Value.Count, p.Value.Slowest)).OrderByDescending(p => p.Average)] : [];
+        lock (_lock) return _sites.TryGetValue(site, out var log) ? [.. log.Paths.Where(p => p.Value.Timed > 0).Select(p => new PageStatistics(p.Key, p.Value.Count, p.Value.Errors, p.Value.Total / p.Value.Timed, p.Value.Slowest)).OrderByDescending(p => p.Average)] : [];
     }
 
     public string FolderFor(int site) => FolderOf(site);

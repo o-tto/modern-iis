@@ -185,7 +185,7 @@ internal sealed partial class Supervisor : IHostedService
         return new([.. _store.Current.Sites.Select(s =>
         {
             var numbers = Statistics(s.Id, period);
-            return new SiteNumbers(s.Id, numbers.Requests, numbers.Milliseconds, numbers.Errors, _pools.GetValueOrDefault(s.ApplicationPool)?.Describe().Pid is null ? null : _caretaker.Load(s.ApplicationPool).LastOrDefault()?.Cpu);
+            return new SiteNumbers(s.Id, numbers.Requests, numbers.Milliseconds, numbers.Errors, _pools.GetValueOrDefault(s.ApplicationPool)?.Describe().Pid is null ? null : _caretaker.Load(s.ApplicationPool).LastOrDefault()?.Cpu, numbers.Typical);
         })], _machine.Describe(proxy));
     }
 
@@ -276,7 +276,7 @@ internal sealed partial class Supervisor : IHostedService
         SiteConfig site;
         if (request.Type == SiteType.Proxy)
         {
-            site = new() { Id = id, Name = request.Name, PhysicalPath = "", ApplicationPool = "", Type = SiteType.Proxy, ForwardTo = request.ForwardTo.Trim(), ForwardAuthority = request.ForwardAuthority, Bindings = [request.Binding], AutoStart = request.StartImmediately };
+            site = new() { Id = id, Name = request.Name, PhysicalPath = "", ApplicationPool = "", Type = SiteType.Proxy, ForwardTo = request.ForwardTo.Trim(), ForwardAuthority = request.ForwardAuthority, Bindings = [request.Binding], AutoStart = request.StartImmediately, HomeOnly = request.HomeOnly };
             if (request.SafeSettings) site = Safe(site);
             _traffic.Forget(id); _requests.Forget(id);
             await ApplyAsync(config with { Sites = [.. config.Sites, site] }, $"Added site '{site.Name}'");
@@ -287,7 +287,7 @@ internal sealed partial class Supervisor : IHostedService
         {
             Id = id,
             Name = request.Name, PhysicalPath = request.PhysicalPath, ApplicationPool = poolName, Type = request.Type ?? AppLocator.Guess(request.PhysicalPath),
-            Bindings = [request.Binding], AutoStart = request.StartImmediately,
+            Bindings = [request.Binding], AutoStart = request.StartImmediately, HomeOnly = request.HomeOnly,
         };
         if (request.Deployment is { } deployment)
         {

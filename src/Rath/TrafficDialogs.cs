@@ -186,16 +186,18 @@ internal sealed class AddressesDialog : Dialog
     private readonly ControlClient _control;
     private readonly SiteConfig _site;
     private readonly TextBox _addresses, _blocked;
+    private readonly ComboBox _who;
 
     public AddressesDialog(ControlClient control, SiteConfig site) : base("IP Address Restrictions", 460, help: "ip-restrictions")
     {
         (_control, _site) = (control, site);
         _addresses = new() { Text = string.Join('\n', site.AllowedAddresses), AcceptsReturn = true, Height = 110, PlaceholderText = "192.168.1.0/24" };
         _blocked = new() { Text = string.Join('\n', site.BlockedAddresses), AcceptsReturn = true, Height = 70, PlaceholderText = "203.0.113.0/24" };
-        SetBody(Ui.Column(10, Ui.Text("Leave both lists empty to let everybody in."),
-            Ui.Field("Only let these addresses in, one per line:", _addresses, "ip-restrictions#addresses", "Such as 192.168.1.20, or 192.168.1.0/24 for a whole network. Add 127.0.0.1 and ::1 for this computer itself."),
+        _who = AddWebsiteDialog.Who(site.HomeOnly);
+        SetBody(Ui.Column(10, Ui.Field("Who can visit this website?", _who, "ip-restrictions#home", AddWebsiteDialog.WhoNote),
+            Ui.Field("Only let these addresses in, one per line:", _addresses, "ip-restrictions#addresses", "Leave it empty for no other limit. Such as 192.168.1.20, or 192.168.1.0/24 for a whole network. Add 127.0.0.1 and ::1 for this computer itself."),
             Ui.Field("Refuse these addresses, one per line:", _blocked, "ip-restrictions#blocked", "These can never visit the website, also when they are in the list above.")));
     }
 
-    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { AllowedAddresses = [.. ReverseProxyDialog.Lines(_addresses).Distinct()], BlockedAddresses = [.. ReverseProxyDialog.Lines(_blocked).Distinct()] });
+    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { HomeOnly = _who.SelectedIndex == 1, AllowedAddresses = [.. ReverseProxyDialog.Lines(_addresses).Distinct()], BlockedAddresses = [.. ReverseProxyDialog.Lines(_blocked).Distinct()] });
 }

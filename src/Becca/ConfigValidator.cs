@@ -56,7 +56,12 @@ public static partial class ConfigValidator
             else if (!Path.IsPathFullyQualified(site.PhysicalPath)) errors.Add($"The physical path of site '{site.Name}' must be a full path.");
             else if (site.Forwarding.MoreServers.Count > 0) errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to other servers. Use a path rule.");
             else if (site.ForwardTo != "" || site.ForwardAuthority != "") errors.Add($"Site '{site.Name}' has a folder, so it cannot forward to another server.");
-            if (site.Deployment is { } deployment) CheckDeployment(site, deployment, folders, errors);
+            if (site.Deployment is { } deployment)
+            {
+                CheckDeployment(deployment, errors);
+                CheckName("Deployment folder", deployment.Folder, errors);
+                if (!folders.Add(deployment.Folder)) errors.Add($"Two sites use the deployment folder '{deployment.Folder}'.");
+            }
             if (site.Type == SiteType.Proxy) { }
             else if (!pools.Contains(site.ApplicationPool)) errors.Add($"Site '{site.Name}' uses application pool '{site.ApplicationPool}', which does not exist.");
             else if (!usedPools.Add(site.ApplicationPool)) errors.Add($"Application pool '{site.ApplicationPool}' is used by more than one site.");
@@ -121,7 +126,8 @@ public static partial class ConfigValidator
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_./+-]*$")]
     private static partial Regex BranchPattern();
 
-    private static void CheckDeployment(SiteConfig site, DeploymentConfig deployment, HashSet<string> folders, List<string> errors)
+    /// <summary>Whether Git can safely get these texts.</summary>
+    public static void CheckDeployment(DeploymentConfig deployment, List<string> errors)
     {
         var repository = deployment.Repository;
         // An address with a password in it would end up in the configuration, the history and the logs.
@@ -130,8 +136,6 @@ public static partial class ConfigValidator
             errors.Add($"'{repository}' is not a repository. Use owner/name for GitHub, or an https address.");
         if (deployment.Branch != "" && (!BranchPattern().IsMatch(deployment.Branch) || deployment.Branch.Contains(".."))) errors.Add($"'{deployment.Branch}' is not a valid branch name.");
         if (Path.IsPathRooted(deployment.Project) || deployment.Project.Split('/', '\\').Contains("..") || deployment.Project.StartsWith('-') || deployment.Project.Any(char.IsControl)) errors.Add("The project must be a path inside the repository.");
-        CheckName("Deployment folder", deployment.Folder, errors);
-        if (!folders.Add(deployment.Folder)) errors.Add($"Two sites use the deployment folder '{deployment.Folder}'.");
     }
 
     private static void CheckBinding(SiteConfig site, BindingConfig binding, Dictionary<string, CertificateConfig> certificates, List<string> errors)

@@ -84,6 +84,38 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         return newest != "" && !newest.StartsWith(last.Commit, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>What would go wrong with a site from this repository: no access, no such branch, or a tool that is not installed.</summary>
+    public async Task<CheckItem[]> LookAsync(DeploymentConfig source)
+    {
+        // Not a name that a site can get, and not one that says anything: it is gone again in a moment.
+        var folder = Path.Combine(Home(".look"), NewId());
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        List<CheckItem> items = [];
+        try
+        {
+            PrepareBuildFolder(folder);
+            await AshbyAsync(["look", source.Repository, source.Branch, source.Project, folder], folder, supervisor.Accounts.Build, GitEnvironment(source.Repository), _ => { },
+                (kind, value) => { if (kind == "MISSING") lock (items) items.Add(new(CheckLevel.Problem, "Tools", value, "github#needs")); }, limit.Token);
+        }
+        catch (DeploymentException e) { items.Add(new(CheckLevel.Problem, "Repository", e.Message, "github#token")); }
+        catch (OperationCanceledException) { items.Add(new(CheckLevel.Warning, "Repository", "It took too long to look into the repository, so it was not checked.", "github")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { items.Add(new(CheckLevel.Warning, "Repository", "It was not checked: " + e.Message, "github")); }
+        finally { Remove(folder); }
+        return [.. items];
+    }
+
+    private static void Remove(string folder)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return;
+            // Git makes its files read-only, and Windows does not delete those. Links are left alone: a build account made them.
+            if (OperatingSystem.IsWindows()) foreach (var file in Directory.EnumerateFiles(folder, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     private void Begin(SiteConfig site, Func<Action<string>, CancellationToken, Task> work)
     {
         var folder = site.Deployment!.Folder;
@@ -216,11 +248,11 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
         }
     }
 
-    private static string Explain(string error)
+    private string Explain(string error)
     {
-        string[] signs = ["could not read Username", "Authentication failed", "Repository not found", "terminal prompts disabled", "returned error: 403", "returned error: 401"];
+        string[] signs = ["could not read Username", "Authentication failed", "Repository not found", "terminal prompts disabled", "returned error: 403", "returned error: 401", "/' not found"];
         return signs.Any(s => error.Contains(s, StringComparison.OrdinalIgnoreCase))
-            ? "The repository does not exist, or it is private. For a private repository, set a token with GitHub Access on the server page. " + error : error;
+            ? "The repository does not exist, or it is private. " + (HasToken ? "The token under GitHub Access on the server page does not let this server read it, or it has expired. " : "For a private repository, set a token with GitHub Access on the server page. ") + error : error;
     }
 
     // ---- Accounts and environment ----
@@ -228,16 +260,15 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
     private void PrepareFolders(SiteConfig site)
     {
         var folder = site.Deployment!.Folder;
-        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, enter = UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
         var (build, app) = (supervisor.Accounts.Build, supervisor.Accounts.For(site.ApplicationPool));
-        Create(Path.GetDirectoryName(Home(folder))!, owner | enter);
-        Create(Home(folder), owner | enter);
+        Create(Path.GetDirectoryName(Home(folder))!, Owner | Enter);
+        Create(Home(folder), Owner | Enter);
         // Karen's own files stay out of the folder that a build can write to.
-        Create(Path.Combine(Home(folder), "work"), owner | enter, build?.Uid, build?.Gid);
-        Create(Path.Combine(Work(folder), "source"), owner, build?.Uid, build?.Gid);
-        Create(Path.Combine(Work(folder), "releases"), owner | UnixFileMode.GroupRead | UnixFileMode.GroupExecute, build?.Uid, app?.Gid);
-        Create(Path.GetDirectoryName(locations.Site(folder))!, owner | enter);
-        Create(locations.Site(folder), owner, app?.Uid, app?.Gid);
+        Create(Path.Combine(Home(folder), "work"), Owner | Enter, build?.Uid, build?.Gid);
+        Create(Path.Combine(Work(folder), "source"), Owner, build?.Uid, build?.Gid);
+        Create(Path.Combine(Work(folder), "releases"), Owner | UnixFileMode.GroupRead | UnixFileMode.GroupExecute, build?.Uid, app?.Gid);
+        Create(Path.GetDirectoryName(locations.Site(folder))!, Owner | Enter);
+        Create(locations.Site(folder), Owner, app?.Uid, app?.Gid);
         if (OperatingSystem.IsWindows() && build is not null && app is not null)
         {
             // The folders above only let administrators and the server in.
@@ -246,23 +277,48 @@ internal sealed class Deployer(Supervisor supervisor, Locations locations)
             InstalledService.GiveAccess(Path.Combine(Work(folder), "releases"), new(app.Identity), write: false);
             InstalledService.GiveAccess(locations.Site(folder), new(app.Identity), write: true);
         }
+        PrepareBuildProfile();
+    }
+
+    private const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, Enter = UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+
+    /// <summary>A folder for one job of the build account.</summary>
+    private void PrepareBuildFolder(string folder)
+    {
+        var build = supervisor.Accounts.Build;
+        var above = Path.GetDirectoryName(folder)!;
+        Create(Path.GetDirectoryName(above)!, Owner | Enter);
+        Create(above, Owner | Enter);
+        foreach (var old in Directory.GetDirectories(above).Where(d => Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddHours(-1))) Remove(old); // left behind when the server stopped
+        Create(folder, Owner, build?.Uid, build?.Gid);
+        if (OperatingSystem.IsWindows() && build is not null)
+        {
+            foreach (var shown in new[] { Path.GetDirectoryName(above)!, above }) InstalledService.Show(shown);
+            InstalledService.GiveAccess(folder, new(build.Identity), write: true);
+        }
+        PrepareBuildProfile();
+    }
+
+    private void PrepareBuildProfile()
+    {
+        var build = supervisor.Accounts.Build;
         if (build is null || Directory.Exists(locations.BuildProfile)) return;
-        Create(locations.BuildProfile, owner);
+        Create(locations.BuildProfile, Owner);
         // This account owns nothing but its checkouts, and an administrator chose where they come from.
         var settings = Path.Combine(locations.BuildProfile, ".gitconfig");
         File.WriteAllText(settings, "[safe]\n\tdirectory = *\n");
         if (OperatingSystem.IsWindows()) { InstalledService.GiveAccess(locations.BuildProfile, new(build.Identity), write: false); return; }
         Accounts.GiveTo(settings, build.Uid, build.Gid);
         Accounts.GiveTo(locations.BuildProfile, build.Uid, build.Gid);
+    }
 
-        static void Create(string path, UnixFileMode mode, uint? uid = null, uint? gid = null)
-        {
-            if (Directory.Exists(path)) return;
-            if (OperatingSystem.IsWindows()) { Directory.CreateDirectory(path); return; }
-            Directory.CreateDirectory(path);
-            if (uid is not null) Accounts.GiveTo(path, uid, gid);
-            File.SetUnixFileMode(path, mode);
-        }
+    private static void Create(string path, UnixFileMode mode, uint? uid = null, uint? gid = null)
+    {
+        if (Directory.Exists(path)) return;
+        Directory.CreateDirectory(path);
+        if (OperatingSystem.IsWindows()) return;
+        if (uid is not null) Accounts.GiveTo(path, uid, gid);
+        File.SetUnixFileMode(path, mode);
     }
 
     private Dictionary<string, string> BuildEnvironment()

@@ -11,6 +11,7 @@ public sealed record SiteRoute(int SiteId, IReadOnlyList<BindingConfig> Bindings
 public sealed record SiteTraffic(ForwardingConfig Forwarding, IReadOnlyList<PathRule> PathRules, IReadOnlyDictionary<string, string> ResponseHeaders, IReadOnlyDictionary<string, string> RequestHeaders, IReadOnlyList<string> AllowedAddresses)
 {
     public IReadOnlyList<string> BlockedAddresses { get; init; } = [];
+    public bool HomeOnly { get; init; }
     public IReadOnlyList<RedirectRule> Redirects { get; init; } = [];
     public SignInConfig SignIn { get; init; } = new();
     public SiteLimits Limits { get; init; } = new();
@@ -23,7 +24,7 @@ public sealed record SiteTraffic(ForwardingConfig Forwarding, IReadOnlyList<Path
     public static readonly SiteTraffic Plain = new(new(), [], new Dictionary<string, string>(), new Dictionary<string, string>(), []);
     public static SiteTraffic Of(SiteConfig site) => new(site.Forwarding, site.PathRules, site.ResponseHeaders, site.RequestHeaders, site.AllowedAddresses)
     {
-        BlockedAddresses = site.BlockedAddresses, Redirects = site.Redirects, SignIn = site.SignIn, Limits = site.Limits, Maintenance = site.Maintenance,
+        HomeOnly = site.HomeOnly, BlockedAddresses = site.BlockedAddresses, Redirects = site.Redirects, SignIn = site.SignIn, Limits = site.Limits, Maintenance = site.Maintenance,
         MissingHeaders = site.SafeHeaders ? SafeSettings.HeadersFor(site.Type) : new Dictionary<string, string>(),
     };
 }
@@ -47,7 +48,11 @@ public sealed record RoutingTable(long Version, IReadOnlyList<SiteRoute> Sites, 
 public sealed record StatusPage(int Port, string Path, string Html);
 
 /// <summary>One line of the request log. Without the part after the question mark, because that can hold secrets.</summary>
-public sealed record RequestEntry(int Site, DateTimeOffset Time, string Address, string User, string Method, string Host, string Path, int Status, double Milliseconds, long Bytes, string Agent, string Referer);
+public sealed record RequestEntry(int Site, DateTimeOffset Time, string Address, string User, string Method, string Host, string Path, int Status, double Milliseconds, long Bytes, string Agent, string Referer)
+{
+    /// <summary>The connection stayed open for as long as the page did, so its duration says nothing about how fast the website is.</summary>
+    public bool StaysOpen { get; init; }
+}
 
 /// <param name="Down">Every server that sites forward to and that does not answer now, with the reason.</param>
 public sealed record ProxyMessage(RoutingReport? Routing = null, IReadOnlyDictionary<int, Traffic>? Traffic = null, IReadOnlyDictionary<string, string>? Down = null)
@@ -67,8 +72,11 @@ public sealed record ProxyMessage(RoutingReport? Routing = null, IReadOnlyDictio
 public sealed record RoutingReport(long Version, IReadOnlyDictionary<int, string> FailedPorts, bool ListenersReady);
 
 /// <param name="Errors">Answers with status 500 and higher.</param>
-/// <param name="Timed">Requests that count for the average. WebSockets and event streams stay open for as long as a page does.</param>
+/// <param name="Timed">Requests that count for the average. WebSockets, event streams and live images stay open for as long as a page does.</param>
 public readonly record struct Traffic(long Requests, long Timed, double Milliseconds, long Errors = 0)
 {
-    public static Traffic operator +(Traffic a, Traffic b) => new(a.Requests + b.Requests, a.Timed + b.Timed, a.Milliseconds + b.Milliseconds, a.Errors + b.Errors);
+    /// <summary>See <see cref="ResponseTimes"/>. Null in numbers from before version 0.6.1.</summary>
+    public int[]? Times { get; init; }
+
+    public static Traffic operator +(Traffic a, Traffic b) => new(a.Requests + b.Requests, a.Timed + b.Timed, a.Milliseconds + b.Milliseconds, a.Errors + b.Errors) { Times = ResponseTimes.Add(a.Times, b.Times) };
 }

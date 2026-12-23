@@ -55,6 +55,9 @@ public sealed record SiteConfig
     /// <summary>Added to every request before the app or the other server gets it. An empty value removes the header.</summary>
     public IReadOnlyDictionary<string, string> RequestHeaders { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>Only for visitors in the home network who reach this server directly. Whoever comes through another server is refused, also when that one is trusted.</summary>
+    public bool HomeOnly { get; init; }
+
     /// <summary>Addresses or ranges that may visit the site. Empty lets everybody in.</summary>
     public IReadOnlyList<string> AllowedAddresses { get; init; } = [];
 

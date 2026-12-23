@@ -26,7 +26,7 @@ internal sealed class TrafficDiagram : UserControl
         var open = site.State == RunState.Started && !config.Maintenance.On;
         List<Box> boxes = [Visitors(config, server), Proxy(config, server), .. Targets(site, pool, server)];
         var numbers = statistics is null ? "" : $"{statistics.Requests:N0} request{(statistics.Requests == 1 ? "" : "s")}";
-        var time = statistics?.Milliseconds is { } ms ? ms >= 1000 ? $"{ms / 1000:N1} s" : $"{ms:N0} ms" : "";
+        var time = (statistics?.Typical ?? statistics?.Milliseconds) is { } ms ? ms >= 1000 ? $"{ms / 1000:N1} s" : $"{ms:N0} ms" : "";
         // Made again only when it says something else, or a tip would disappear under the mouse.
         if (_key == (_key = $"{open}|{numbers}|{time}|{string.Join('\n', boxes.Select(b => b.Key))}")) return;
 
@@ -41,7 +41,7 @@ internal sealed class TrafficDiagram : UserControl
 
     private static Box Visitors(SiteConfig site, ServerState server) => new("users", "Visitors", Dark,
         [.. site.Bindings.Select(b => new Line(Mark.Plain, Ui.Address(b).GetLeftPart(UriPartial.Authority) is var address && b.Host == "" ? $"{b.Protocol}, port {b.Port}{(b.Address == "*" ? "" : " on " + b.Address)}" : address)),
-         .. server.TrustedProxies.Count == 0 ? [] : new[] { new Line(Mark.Plain, $"Directly, or through {string.Join(", ", server.TrustedProxies)}") }]);
+         .. server.TrustedProxies.Count == 0 || site.HomeOnly ? [] : new[] { new Line(Mark.Plain, $"Directly, or through {string.Join(", ", server.TrustedProxies)}") }]);
 
     private static Box Proxy(SiteConfig site, ServerState server)
     {
@@ -55,6 +55,7 @@ internal sealed class TrafficDiagram : UserControl
         }
         if (names.Count == 0) lines.Add(new(Mark.No, "No https"));
         else if (site.Bindings.Any(b => b.Protocol == "http")) lines.Add(site.RedirectToHttps ? new(Mark.Yes, "Sends http visitors to https") : new(Mark.No, "Visitors can still use http"));
+        if (site.HomeOnly) lines.Add(new(Mark.Yes, "Only for the home network"));
         if (site.AllowedAddresses.Count > 0) lines.Add(new(Mark.Yes, $"Only for {Count(site.AllowedAddresses.Count, "address", "addresses")}"));
         if (site.BlockedAddresses.Count > 0) lines.Add(new(Mark.Yes, $"Refuses {Count(site.BlockedAddresses.Count, "address", "addresses")}"));
         if (site.SignIn.IsOn) lines.Add(new(Mark.Yes, "Asks visitors to sign in"));

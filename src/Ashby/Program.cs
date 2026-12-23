@@ -20,6 +20,7 @@ internal static class Program
             {
                 case ["fetch", var repository, var branch, var source]: await Git.FetchAsync(repository, branch, source); return 0;
                 case ["newest", var repository, var branch]: await Git.NewestAsync(repository, branch); return 0;
+                case ["look", var repository, var branch, var project, var folder]: await Look.AtAsync(repository, branch, project, folder); return 0;
                 case ["build", var source, var project, var release]: await Builder.BuildAsync(source, project, release); return 0;
                 case ["install", var release, var site, var manifest]: Installer.Install(release, site, manifest); return 0;
                 default: throw new StepException("Ashby is started by Karen and is not meant to be run by hand.");
@@ -58,8 +59,14 @@ internal static class Tool
     public static async Task<string> ReadAsync(string directory, string program, params string[] arguments)
     {
         var text = new StringBuilder();
-        var code = await StartAsync(directory, program, arguments, (isError, line) => { if (!isError) text.AppendLine(line); else Console.WriteLine(line); });
-        return code == 0 ? text.ToString().Trim() : throw new StepException($"{Path.GetFileNameWithoutExtension(program)} failed with exit code {code}.");
+        var reason = "";
+        var code = await StartAsync(directory, program, arguments, (isError, line) => { 
+            if (!isError) { text.AppendLine(line); return; }
+            // The first line that git calls fatal says why. What comes after it is only advice.
+            if (!reason.StartsWith("fatal:", StringComparison.Ordinal) && line.Trim() != "") reason = line.Trim();
+            Console.WriteLine(line);
+        });
+        return code == 0 ? text.ToString().Trim() : throw new StepException($"{Path.GetFileNameWithoutExtension(program)} failed with exit code {code}. {reason}".TrimEnd());
     }
 
     private static async Task<int> StartAsync(string directory, string program, string[] arguments, Action<bool, string> onLine)
@@ -92,7 +99,7 @@ internal static class Git
     {
         var reference = branch == "" ? "HEAD" : "refs/heads/" + branch;
         var line = (await Tool.ReadAsync(Environment.CurrentDirectory, "git", "ls-remote", repository, reference)).Split('\n').Select(l => l.Trim().Split('\t')).FirstOrDefault(l => l.Length == 2 && l[1] == reference);
-        Console.WriteLine("ASHBY-NEWEST " + (line?[0] ?? throw new StepException($"The repository has no branch '{branch}'.")));
+        Console.WriteLine("ASHBY-NEWEST " + (line?[0] ?? throw new StepException(branch == "" ? "The repository is still empty." : $"The repository has no branch '{branch}'.")));
     }
 
     public static async Task FetchAsync(string repository, string branch, string source)

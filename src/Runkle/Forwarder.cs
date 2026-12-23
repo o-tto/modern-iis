@@ -118,13 +118,24 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             context.Response.Body = original;
             if (limits.BlockAttackers && context.Response.StatusCode is 401 or 403 or 404) guard.Failed(visitor.Address, path);
             var question = referer.IndexOf('?');
+            var (took, staysOpen) = (Stopwatch.GetElapsedTime(started), StaysOpen(context));
             meter.Add(new RequestEntry(site.SiteId, DateTimeOffset.Now, visitor.Address, user.Name, method, Short(host), Short(path), context.Response.StatusCode,
-                Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 1), sent.Sent, Short(agent), Short(question < 0 ? referer : referer[..question])));
-            var endless = context.Response.StatusCode == 101 || context.WebSockets.IsWebSocketRequest || context.Request.Method == "CONNECT"
-                || context.Response.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
-            meter.Add(site.SiteId, Stopwatch.GetElapsedTime(started), !endless, context.Response.StatusCode >= 500);
+                Math.Round(took.TotalMilliseconds, 1), sent.Sent, Short(agent), Short(question < 0 ? referer : referer[..question])) { StaysOpen = staysOpen });
+            meter.Add(site.SiteId, took, !staysOpen, context.Response.StatusCode >= 500);
         }
     }
+
+    /// <summary>
+    /// Looks at the connection itself, and not at what another server tells about it. A server that passes on visitors can have an address
+    /// in the home network, and would let the whole internet in. So whatever was passed on is refused, trusted or not.
+    /// </summary>
+    private bool IsAtHome(HttpContext context) => !Marks.IsShared(context) && context.Connection.RemoteIpAddress is { } address && HomeNetwork.Contains(address)
+        && !_trusted.Any(t => t.Contains(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address)) && !PassedOn.Any(context.Request.Headers.ContainsKey);
+    private static readonly string[] PassedOn = ["X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP"];
+
+    /// <summary>WebSockets, events and the live images of a camera last for as long as somebody looks at the page.</summary>
+    private static bool StaysOpen(HttpContext context) => context.Response.StatusCode == 101 || context.WebSockets.IsWebSocketRequest || context.Request.Method == "CONNECT"
+        || new[] { "text/event-stream", "multipart/x-mixed-replace" }.Any(t => context.Response.ContentType?.StartsWith(t, StringComparison.OrdinalIgnoreCase) == true);
 
     /// <summary>Says who answers, instead of what the app was made with. The owner of the site can choose something else.</summary>
     private static Task NameServerAsync(object state)
@@ -156,7 +167,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         var traffic = site.Traffic ?? SiteTraffic.Plain;
         context.Items[typeof(SiteTraffic)] = traffic; // for its error pages
         var limits = traffic.Limits;
-        if (!servers.MayVisit(traffic, visitor.Address) || limits.BlockAttackers && guard.IsExiled(visitor.Address))
+        if (traffic.HomeOnly && !IsAtHome(context) || !servers.MayVisit(traffic, visitor.Address) || limits.BlockAttackers && guard.IsExiled(visitor.Address))
         {
             await ErrorAsync(context, 403, "Forbidden", "You do not have permission to view this website from this address.");
             return;

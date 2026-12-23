@@ -2,6 +2,14 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.6.1 {#v0-6-1}
+
+- **Add Website** asks who can visit the website: everybody, or [only the home network](ip-restrictions#home). That also refuses visitors that another server passes on. Websites that you already have do not change.
+- **Open the Firewall** opens the port of such a website only for the home network, and **Why Doesn't It Work?** understands a firewall that lets in some addresses.
+- Before a website from GitHub is added, the server checks that it can [read the repository](github#needs) and has the programs for the build.
+- The charts show the [typical response time](monitoring#charts) next to the average, so that a few slow requests no longer hide how fast a website is.
+- Live images and other connections that stay open no longer count in response times and **Slowest Pages**.
+
 ## Version 0.6.0 {#v0-6-0}
 
 - The page of the server shows [all websites in one table](monitoring#overview), with their status, requests, response time, failures, processor and memory. Above it is how full and busy the computer is.

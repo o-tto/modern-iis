@@ -27,7 +27,7 @@ public sealed partial class MainWindow : Window
     }
 
     private sealed record SiteRow(int Id, string Name, string Status, string Binding, string Path);
-    private sealed record OverviewRow(int Id, string Name, string Status, string Requests, string Average, string Errors, string Cpu, string Memory, string Kind, string Address);
+    private sealed record OverviewRow(int Id, string Name, string Status, string Requests, string Typical, string Average, string Errors, string Cpu, string Memory, string Kind, string Address);
     private sealed record PoolRow(string Name, string Status, string Process, string ProcessName, string Memory, string Identity, string Site, int Failures);
     private sealed record CertificateRow(string Name, string Hosts, string IssuedBy, string Expires, string Status);
     private sealed record HistoryRow(string Id, string Time, string Description);
@@ -430,7 +430,7 @@ public sealed partial class MainWindow : Window
     /// <summary>All websites with their numbers, for the page of the server.</summary>
     private DataGrid Table()
     {
-        _table = Ui.List(("Name", "Name", 125), ("Status", "Status", 80), ("Requests", "Requests", 72), ("Average", "Average", 68), ("Failed", "Errors", 55), ("CPU", "Cpu", 50), ("Memory", "Memory", 66), ("Type", "Kind", 92), ("Address", "Address", 0));
+        _table = Ui.List(("Name", "Name", 125), ("Status", "Status", 80), ("Requests", "Requests", 72), ("Typical", "Typical", 62), ("Average", "Average", 68), ("Failed", "Errors", 55), ("CPU", "Cpu", 50), ("Memory", "Memory", 66), ("Type", "Kind", 92), ("Address", "Address", 0));
         (_table.MaxHeight, _table.Margin) = (420, new Thickness(0, 6, 0, 12));
         _table.DoubleTapped += (_, e) => { if (_table?.SelectedItem is OverviewRow row && e.Source is Visual source && source.FindAncestorOfType<DataGridRow>(includeSelf: true) is not null) Go(new("site", row.Id)); };
         // The rows are used again for other data, so every one is set.
@@ -446,7 +446,7 @@ public sealed partial class MainWindow : Window
             var (pool, numbers) = (PoolOf(s), _overview?.Sites.FirstOrDefault(n => n.SiteId == s.Config.Id));
             var state = s.State == RunState.Started && pool is not null ? pool.State : s.State;
             var status = s.Deployment?.Step is not null ? "Updating" : state == RunState.Started && s.Problem is not null ? "Problem" : state == RunState.Started && s.Config.Maintenance.On ? "Maintenance" : state.ToString();
-            return new OverviewRow(s.Config.Id, s.Config.Name, status, numbers?.Requests.ToString("N0") ?? "", numbers?.Milliseconds is { } ms ? Duration(ms) : "", numbers?.Errors.ToString("N0") ?? "",
+            return new OverviewRow(s.Config.Id, s.Config.Name, status, numbers?.Requests.ToString("N0") ?? "", numbers?.Typical is { } typical ? Duration(typical) : "", numbers?.Milliseconds is { } ms ? Duration(ms) : "", numbers?.Errors.ToString("N0") ?? "",
                 numbers?.Cpu is { } cpu ? $"{cpu:N0}%" : "", pool?.Pid is null ? "" : $"{pool.MemoryBytes / 1024 / 1024:N0} MB", TrafficDiagram.KindOf(s.Config),
                 string.Join(", ", s.Config.Bindings.Select(b => b.Host == "" ? $"{b.Protocol} on port {b.Port}" : Ui.Address(b).GetLeftPart(UriPartial.Authority)).Distinct()));
         }).ToList();

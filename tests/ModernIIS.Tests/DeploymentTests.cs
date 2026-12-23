@@ -61,6 +61,44 @@ public sealed class DeploymentTests : IDisposable
         app.Run();
         """;
 
+    private const string Web = """<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""";
+
+    [Fact]
+    public async Task What_a_repository_misses_is_told_before_the_site_is_added()
+    {
+        await using var server = await TestServer.StartAsync();
+        async Task<List<CheckItem>> LookAsync(string project = "", string branch = "", string? repository = null) => [.. (await server.Control.CheckNewAsync(new("New", "", new() { Port = TestServer.FreePort() }, true,
+            Deployment: new() { Repository = repository ?? _repository, Project = project, Branch = branch }))).Where(i => i.Level != CheckLevel.Good)];
+
+        Assert.Contains("empty", Assert.Single(await LookAsync()).Text);
+        Commit("Everything", ("good/Good.csproj", Web), ("new/New.csproj", Web.Replace("net10.0", "net99.0")), ("props/src/Shared.csproj", Web.Replace("<TargetFramework>net10.0</TargetFramework>", "")),
+            ("props/Directory.Build.props", "<Project><PropertyGroup><TargetFramework>net98.0</TargetFramework></PropertyGroup></Project>"),
+            ("pinned/Pinned.csproj", Web), ("pinned/global.json", """{ "sdk": { "version": "99.0.100", "rollForward": "disable" } }"""),
+            ("own/package.json", """{ "name": "own", "scripts": { "build": "x" }, "engines": { "node": ">=99" } }"""),
+            ("listed/package.json", """{ "name": "listed", "scripts": { "build": "x" } }"""), ("listed/package-lock.json", """{ "packages": { "node_modules/vite": { "engines": { "node": "^98.1.0 || >=99" } } } }"""),
+            ("pages/index.html", "x"), ("nothing/readme.txt", "x"));
+
+        Assert.Empty(await LookAsync("good"));
+        Assert.Empty(await LookAsync("pages"));
+        Assert.Contains(".NET 99", Assert.Single(await LookAsync("new")).Text);
+        Assert.Contains(".NET 98", Assert.Single(await LookAsync("props")).Text);
+        Assert.Contains("99.0.100", Assert.Single(await LookAsync("pinned")).Text);
+        Assert.Contains("Node.js", Assert.Single(await LookAsync("own")).Text);
+        Assert.Contains("Node.js", Assert.Single(await LookAsync("listed")).Text);
+        Assert.Contains("nothing to host", Assert.Single(await LookAsync("nothing")).Text);
+        Assert.Contains("web projects", Assert.Single(await LookAsync()).Text);
+        Assert.Contains("no branch 'other'", Assert.Single(await LookAsync(branch: "other")).Text);
+        Assert.Contains("fatal:", Assert.Single(await LookAsync(repository: _repository + "-gone")).Text);
+
+        // Git would take these for options, or for a program to start.
+        foreach (var bad in new[] { "--upload-pack=calc", "ext::sh -c calc", "file:///etc" }) await Assert.ThrowsAsync<ControlException>(() => LookAsync(repository: bad));
+        await Assert.ThrowsAsync<ControlException>(() => LookAsync(branch: "--upload-pack=calc"));
+
+        // Nothing stays behind.
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(server.Data, "deployments", ".look")));
+        Assert.Empty((await server.Control.GetStateAsync()).Sites);
+    }
+
     [Fact]
     public async Task An_app_is_built_updated_and_put_back()
     {

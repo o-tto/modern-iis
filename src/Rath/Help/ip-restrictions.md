@@ -2,6 +2,17 @@
 
 Lets only certain computers visit a website, for example those in your own network. Everybody else gets "Forbidden".
 
+## Everybody or only the home network {#home}
+
+You choose this when you add a website, and can change it here later. **Only my home network** lets in computers with an address that only exists inside a home or office, such as `192.168.1.20` or `10.0.0.5`, and computers on the same IPv6 network as the server.
+
+Visitors who come through another server are refused, also when that server is one of the [trusted proxies](trusted-proxies). So a website for at home cannot show up on the internet by accident. It cannot be [shared for an hour](websites#share) either.
+
+- **Open the Firewall** opens the port only for the home network, as long as no other website opened it for everybody.
+- A VPN into your home counts as home, because its addresses do too.
+- Some routers replace the address of visitors from the internet by their own. Do not forward the port of such a website in the router.
+- On a server in a data center, the computers of others can be in the same network. Use **Addresses** below there.
+
 ## Addresses {#addresses}
 
 Enter one address or range per line. Leave it empty to let everybody in.
