@@ -40,6 +40,7 @@
     <!-- Publishing Karen brings the other programs along, but not the files that start them. -->
     <ItemGroup><Program Include="Hank;Runkle;Atticus;Ashby" /></ItemGroup>
     <Copy SourceFiles="$(Root)/src/%(Program.Identity)/bin/Release/net10.0/$(Rid)/ModernIIS.%(Program.Identity)$(Exe)" DestinationFolder="$(Work)/payload/server" />
+    <Copy SourceFiles="$(Root)/THIRD-PARTY-NOTICES.txt" DestinationFolder="$(Work)/payload/server" />
     <Delete Files="$(Work)/payload.zip" />
     <ZipDirectory SourceDirectory="$(Work)/payload" DestinationFile="$(Work)/payload.zip" />
     <GetFileHash Files="$(Work)/payload.zip" Algorithm="SHA256"><Output TaskParameter="Hash" PropertyName="PayloadId" /></GetFileHash>

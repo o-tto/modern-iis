@@ -2,11 +2,13 @@
 
 # Modern IIS
 
-The IIS you remember, for modern .NET apps, on Windows and Linux. Put your published app in a folder, add a website, and it runs.
+**Modern Integrated Internet Services**: web hosting the way you remember it, for modern .NET apps, on Windows and Linux. Put your published app in a folder, add a website, and it runs.
 
 ![Modern IIS Manager](docs/manager.png)
 
-**Status: 0.1, the first version.** It is made for real use: your own sites and apps, at home, in a company network or on a server on the internet. The part that faces the internet is built on Kestrel and YARP, the web server and reverse proxy that Microsoft makes for .NET. The program around it is new, so do not start with a site that a business depends on. See [Safety](#safety) for what it protects and what is still missing.
+> In this project, **IIS stands for Integrated Internet Services**. It is not the Internet Information Services of Microsoft, but it is inspired by it, and made by a fan. This project is not made, supported or approved by Microsoft, and contains no code of their IIS. Microsoft, Windows and Internet Information Services are names of Microsoft.
+
+**Status: a young project.** It is made for real use: your own sites and apps, at home, in a company network or on a server on the internet. The part that faces the internet is built on Kestrel and YARP, the web server and reverse proxy that Microsoft makes for .NET. The program around it is new, so do not start with a site that a business depends on. See [Safety](#safety) for what it protects and what is still missing.
 
 ## Install
 
@@ -152,6 +154,8 @@ Other reverse proxies work too, if they pass on the `Host` header and set `X-For
 | **Rath** | The manager window: you run the show from here. |
 
 The process of a site carries the name of its application pool, such as `ModernIIS.Shop`; see `ProgramNames.cs`. The help explains all names under **Processes and module names**.
+
+The licenses of the parts that others made are in `THIRD-PARTY-NOTICES.txt`, which is also in the installation folder, under `server`.
 
 The logo is `src/Rath/Logo/logo.svg`; `logo.ico` and `logo.png` are made from it.
 

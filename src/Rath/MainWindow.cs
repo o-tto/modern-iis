@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(ControlClient control, bool startServer)
     {
         (_control, _startServer) = (control, startServer);
-        Title = "Modern Internet Information Services (IIS) Manager";
+        Title = "Modern Integrated Internet Services (IIS) Manager";
         Width = 1100;
         Height = 680;
         MinWidth = 760;
@@ -99,7 +99,7 @@ public sealed partial class MainWindow : Window
         var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
         if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
         var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
-        var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nWeb server management the way it used to be.", Logo.Get(56))) } };
+        var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_About Modern IIS", () => _ = MessageDialog.ShowAsync(this, "About Modern IIS", $"Modern IIS {typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}\nModern Integrated Internet Services: web server management the way it used to be.\n\nMade by a fan of Internet Information Services. Not made, supported or approved by Microsoft.", Logo.Get(56))) } };
 
         if (Setup.IsPacked)
         {
