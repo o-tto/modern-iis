@@ -29,7 +29,8 @@ public sealed class CrashTests
         Assert.NotEqual(HttpStatusCode.OK, await server.StatusAsync(shop.Port, "/crash"));
         await server.UntilAsync(async () => await server.StatusAsync(shop.Port, "/") == HttpStatusCode.OK);
         Assert.Equal(blogPid, await server.GetAsync(blog.Port, "/pid"));
-        Assert.Equal(2, (await server.PoolAsync("Shop")).RecentFailures);
+        // .NET sends a request again when the connection breaks before any answer. When the app is back that fast, it crashes once more.
+        Assert.InRange((await server.PoolAsync("Shop")).RecentFailures, 2, 3);
     }
 
     [Fact]
