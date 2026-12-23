@@ -16,7 +16,8 @@ namespace ModernIIS.Rath;
 public sealed partial class MainWindow : Window
 {
     /// <summary>What the middle pane shows, for example a site or one of its features.</summary>
-    private sealed record Location(string Page, int SiteId = 0);
+    /// <param name="On">Filled in when it is opened: the server that is shown then.</param>
+    private sealed record Location(string Page, int SiteId = 0, Connection? On = null);
     /// <param name="Edit">Opens a dialog instead of a page.</param>
     private sealed record Feature(string Name, string Icon, Location? Target, Func<SiteConfig, Dialog>? Edit = null);
     private sealed record ActionLink(string Text, string? Icon = null, Func<Task>? Run = null, bool Enabled = true, string? Tip = null)
@@ -34,7 +35,12 @@ public sealed partial class MainWindow : Window
     private sealed record EventRow(string Time, string Level, string Source, string Message);
     private sealed record OutputRow(string Time, string Kind, string Text);
 
-    private readonly ControlClient _control;
+    /// <summary>The first one is this computer.</summary>
+    private readonly List<Connection> _servers;
+    private Connection _server;
+    private Connection Local => _servers[0];
+    private ControlClient _control => _server.Control;
+    private ServerState? _state => _server.State;
     private readonly TreeView _tree = new() { BorderThickness = new Thickness(0), Background = Brushes.White };
     private readonly StackPanel _address = Ui.Row();
     private readonly StackPanel _title = Ui.Row();
@@ -47,9 +53,7 @@ public sealed partial class MainWindow : Window
     private readonly Stack<Location> _past = new(), _future = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    private Location _location = new("server");
-    private ServerState? _state;
-    private string? _connectionProblem;
+    private Location _location;
     private OutputLine[] _output = [];
     private HistoryItem[] _history = [];
     private DeploymentItem[] _deployments = [];
@@ -60,7 +64,9 @@ public sealed partial class MainWindow : Window
     private Statistics? _statistics;
     private readonly bool _startServer;
     private string _logVersion = "latest";
-    private bool _refreshing, _selectingInCode;
+    private bool _selectingInCode;
+    /// <summary>While something runs, the window stays with its server, or the rest of it would be done on another one.</summary>
+    private int _running;
     private DataGrid? _list;
     private System.Collections.IList _rows = Array.Empty<object>();
     private string _actionsKey = "", _treeKey = "", _titleKey = "";
@@ -69,7 +75,10 @@ public sealed partial class MainWindow : Window
     /// <param name="startServer">Start the server when it is not running yet.</param>
     public MainWindow(ControlClient control, bool startServer)
     {
-        (_control, _startServer) = (control, startServer);
+        _startServer = startServer;
+        _servers = [new(control), .. SavedConnections.Load().Select(a => new Connection(new RemoteServer(a, Environment.ProcessPath!).Control))];
+        _server = Local;
+        _location = new("server", 0, _server);
         Title = "Modern Integrated Internet Services (IIS) Manager";
         Width = 1100;
         Height = 680;
@@ -84,9 +93,9 @@ public sealed partial class MainWindow : Window
         {
             if (_tree.SelectedItem is TreeViewItem { Tag: Location target } item && e.Source is Visual source && source.FindAncestorOfType<TreeViewItem>(includeSelf: true) == item && source.FindAncestorOfType<ToggleButton>(includeSelf: true) is null) Go(target);
         };
-        _timer.Tick += (_, _) => _ = RefreshAsync();
+        _timer.Tick += (_, _) => { _ = RefreshAsync(); LookAtOthers(); };
         Opened += (_, _) => _ = OpenAsync();
-        Closed += (_, _) => { _timer.Stop(); _control.Dispose(); Help.Close(); };
+        Closed += (_, _) => { _timer.Stop(); foreach (var server in _servers) server.Dispose(); Help.Close(); };
         KeyDown += (_, e) => { if (e.Key == Key.F5) _ = RefreshAsync(); };
         this.WithF1(() => Help.Of(_location.Page).Topic);
         AcceptFiles();
@@ -96,7 +105,7 @@ public sealed partial class MainWindow : Window
 
     private Control BuildLayout()
     {
-        var file = new MenuItem { Header = "_File", Items = { MenuEntry("E_xit", Close) } };
+        var file = new MenuItem { Header = "_File", Items = { MenuEntry("_Connect to a Server...", () => _ = RunAsync(ConnectAsync)), new Separator(), MenuEntry("E_xit", Close) } };
         if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
         var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
         var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_What's New", () => Help.Open("changelog")), MenuEntry("_Licenses", () => new LicensesWindow().Show()), MenuEntry("_About Modern IIS", () => _ = new AboutDialog().ShowDialog<bool?>(this)) } };
@@ -194,29 +203,43 @@ public sealed partial class MainWindow : Window
 
     // ---- Moving around ----
 
+    /// <summary>False when the window has to stay with the server that it shows.</summary>
+    private bool MayGo(Location target)
+    {
+        if (target.On == _server || _running == 0) return true;
+        _status.Text = $"Wait until the work on {_server.Title} is done.";
+        return false;
+    }
+
     private void Go(Location target)
     {
+        if (target.On is null) target = target with { On = _server };
         if (target == _location) return;
+        if (!MayGo(target)) { UpdateTree(); return; }
         _past.Push(_location);
         _future.Clear();
-        _location = target;
+        Show(target);
+    }
+
+    private void Show(Location target)
+    {
+        (_location, _server) = (target, target.On!);
         ShowPage();
         _ = RefreshAsync();
     }
 
     private void Travel(Stack<Location> from, Stack<Location> to)
     {
-        if (!from.TryPop(out var target)) return;
+        if (!from.TryPeek(out var target) || !MayGo(target)) return;
+        from.Pop();
         to.Push(_location);
-        _location = target;
-        ShowPage();
-        _ = RefreshAsync();
+        Show(target);
     }
 
     private async Task OpenAsync()
     {
         // The window is there at once. What is missing can be installed from it.
-        if (Setup.IsNeeded) _location = new("components");
+        if (Setup.IsNeeded) _location = new("components", 0, Local);
         ShowPage();
         await RefreshAsync();
         if (_state is null && _startServer && !Setup.IsNeeded)
@@ -225,6 +248,7 @@ public sealed partial class MainWindow : Window
             catch (ControlException e) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
         }
         _timer.Start();
+        LookAtOthers();
         await Updates.CheckDailyAsync();
         UpdateContent();
     }
@@ -235,26 +259,30 @@ public sealed partial class MainWindow : Window
         {
             await Updates.CheckAsync();
             if (Updates.Available is null) await MessageDialog.ShowAsync(this, "Updates", $"Version {Release.Own} is the newest version.");
-            else { Go(new("components")); UpdateContent(); }
+            else { Go(new("components", 0, Local)); UpdateContent(); }
         }
         catch (SetupException e) { await MessageDialog.ShowAsync(this, "Updates", e.Message); }
     }
 
     private async Task StartServerAsync()
     {
+        if (_server.Remote is not null) { await ServiceAsync("start", "Starting the server..."); return; }
+        var server = _server;
         _status.Text = "Starting the server...";
-        _refreshing = true; // the timer would only report that there is no connection yet
-        try { await LocalServer.StartAsync(_control); }
-        finally { _refreshing = false; }
+        server.IsBusy = true; // the timer would only report that there is no connection yet
+        try { await LocalServer.StartAsync(server.Control); }
+        finally { server.IsBusy = false; }
         await RefreshAsync();
     }
 
     private async Task StopServerAsync()
     {
+        if (_server.Remote is not null) { await ServiceAsync("stop", "Stopping the server..."); return; }
+        var server = _server;
         _status.Text = "Stopping the server...";
-        _refreshing = true;
-        try { await _control.ShutdownAsync(); }
-        finally { _refreshing = false; }
+        server.IsBusy = true;
+        try { await server.Control.ShutdownAsync(); }
+        finally { server.IsBusy = false; }
     }
 
     private SiteState? CurrentSite => _state?.Sites.FirstOrDefault(s => s.Config.Id == _location.SiteId);
@@ -265,31 +293,33 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshAsync()
     {
-        if (_refreshing) return;
-        _refreshing = true;
-        try
-        {
-            _state = await _control.GetStateAsync();
-            _output = (_location.Page == "output" || _siteStatus is { WantsOutput: true }) && PoolOf(CurrentSite) is { } pool ? await _control.GetOutputAsync(pool.Config.Name) : [];
-            _history = _location.Page == "history" ? await _control.GetHistoryAsync() : [];
-            _deployments = _location.Page == "deployments" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentsAsync(_location.SiteId) : [];
-            _log = _location.Page == "deploylog" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentLogAsync(_location.SiteId, _logVersion) : [];
-            _statistics = _dashboard is not null ? await _control.GetStatisticsAsync(_location.SiteId, _dashboard.Period) : null;
-            await LoadToolsAsync();
-            _connectionProblem = null;
-        }
-        catch (ControlException e) { _state = null; _connectionProblem = e.Message; }
-        finally { _refreshing = false; }
+        var (server, at) = (_server, _location);
+        if (server.IsBusy) return;
+        server.IsBusy = true;
+        try { if (await server.LookAsync() && server.State is not null && at == _location) await LoadPageAsync(); }
+        catch (ControlException e) { if (at == _location) server.Lost(e); } // otherwise it was about a page that is no longer open
+        finally { server.IsBusy = false; }
+        if (at != _location) { _ = RefreshAsync(); return; }
 
         if (_state is not null && _location.SiteId != 0 && CurrentSite is null)
         {
             // The site was removed. History that points to it is useless too.
             _past.Clear();
             _future.Clear();
-            _location = new("sites");
+            _location = new("sites", 0, _server);
             ShowPage();
         }
         UpdateContent();
+    }
+
+    private async Task LoadPageAsync()
+    {
+        _output = (_location.Page == "output" || _siteStatus is { WantsOutput: true }) && PoolOf(CurrentSite) is { } pool ? await _control.GetOutputAsync(pool.Config.Name) : [];
+        _history = _location.Page == "history" ? await _control.GetHistoryAsync() : [];
+        _deployments = _location.Page == "deployments" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentsAsync(_location.SiteId) : [];
+        _log = _location.Page == "deploylog" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentLogAsync(_location.SiteId, _logVersion) : [];
+        _statistics = _dashboard is not null ? await _control.GetStatisticsAsync(_location.SiteId, _dashboard.Period) : null;
+        await LoadToolsAsync();
     }
 
     // ---- Content ----
@@ -305,18 +335,19 @@ public sealed partial class MainWindow : Window
         _siteStatus = null;
         _statistics = null;
         _rows = Array.Empty<object>();
+        (_output, _history, _deployments, _log, _requests, _slowest, _errors) = ([], [], [], [], [], [], []); // of the page before
         _body.Content = ToolPage() ?? _location.Page switch
         {
             "server" => Features(("Modern IIS", [
                 new("Application Pools", "pools", new("pools")), new("Sites", "globe", new("sites")),
                 new("Server Certificates", "certificate", new("certificates")), new("Worker Processes", "workers", new("workers")),
-                new("Configuration History", "history", new("history")), new("Scheduled Tasks", "tasks", new("tasks")), new("Event Log", "events", new("events")), new("Components", "components", new("components"))])),
+                new("Configuration History", "history", new("history")), new("Scheduled Tasks", "tasks", new("tasks")), new("Event Log", "events", new("events")), .. _server.Remote is null ? [new Feature("Components", "components", new("components"))] : Array.Empty<Feature>()])),
             "components" => _components = new ComponentsPage(StartServerAsync, () => { Setup.OpenInstalled(); Close(); }),
             "site" => CurrentSite?.Config is { } shown ? Features(("Settings", [.. SiteFeatures(shown), .. MoreSiteFeatures(shown)]), ("Monitoring", [.. WatchFeatures(shown), .. PageFeatures(shown)])) : null,
             "deployments" => _list = List(row => ShowLog(((DeploymentRow)row).Id), ("Time", "Time", 130), ("Version", "Commit", 75), ("Description", "Message", 0), ("Status", "Status", 190)),
             "deploylog" => _list = List(null, ("Line", "Line", 50), ("Text", "Text", 0)),
             "sites" => _list = List(row => Go(new("site", ((SiteRow)row).Id)), ("Name", "Name", 150), ("ID", "Id", 40), ("Status", "Status", 120), ("Binding", "Binding", 190), ("Content", "Path", 0)),
-            "pools" => _list = List(row => _ = EditPoolAsync(((PoolRow)row).Name), ("Name", "Name", 140), ("Status", "Status", 80), ("Process ID", "Process", 75), ("Identity", "Identity", 130), ("Website", "Site", 0), ("Recent failures", "Failures", 100)),
+            "pools" => _list = List(row => _ = RunAsync(() => EditPoolAsync(((PoolRow)row).Name)), ("Name", "Name", 140), ("Status", "Status", 80), ("Process ID", "Process", 75), ("Identity", "Identity", 130), ("Website", "Site", 0), ("Recent failures", "Failures", 100)),
             "workers" => _list = List(null, ("Application Pool", "Name", 120), ("Process Name", "ProcessName", 160), ("Process ID", "Process", 75), ("State", "Status", 90), ("Memory", "Memory", 100), ("Identity", "Identity", 0)),
             "certificates" => _list = List(null, ("Name", "Name", 190), ("Issued To", "Hosts", 150), ("Issued By", "IssuedBy", 130), ("Expiration Date", "Expires", 100), ("Status", "Status", 0)),
             "history" => _list = List(null, ("Time", "Time", 130), ("Change", "Description", 0)),
@@ -359,8 +390,8 @@ public sealed partial class MainWindow : Window
         _components?.Show(_state);
         UpdateActions();
         _body.IsVisible = _state is not null || _components is not null;
-        _status.Text = _state is null ? (_connectionProblem is null ? "Connecting..." : "Not connected")
-            : _state.Proxy == RunState.Started ? Updates.Available is { } newer ? $"Ready. Version {newer} is available: see Components." : "Ready" : "The proxy is restarting...";
+        _status.Text = _server.Work ?? (_state is null ? (_server.Problem is null ? "Connecting..." : "Not connected")
+            : _state.Proxy == RunState.Started ? Updates.Available is { } newer ? $"Ready. Version {newer} is available: see Components." : "Ready" : "The proxy is restarting...");
     }
 
     private DataGrid List(Action<object>? open, params (string, string, double)[] columns)
@@ -413,14 +444,14 @@ public sealed partial class MainWindow : Window
             if (feature.Target is { } target) Go(target);
             else if (CurrentSite?.Config is { } site) _ = EditAsync(feature.Edit!(site));
         }
-        async Task EditAsync(Dialog dialog) { await dialog.ShowDialog<bool?>(this); await RefreshAsync(); }
+        Task EditAsync(Dialog dialog) => RunAsync(() => dialog.ShowDialog<bool?>(this));
         return list;
     }
 
     private void UpdateHeading()
     {
         var site = CurrentSite;
-        var machine = _state?.Machine.ToUpperInvariant() ?? Environment.MachineName.ToUpperInvariant();
+        var machine = _server.Title;
         var (icon, title) = _location.Page == "components" ? ("components", "Components") : _state is null ? ("server", $"{machine} Home") : _location.Page switch
         {
             "server" => ("server", $"{machine} Home"), "sites" => ("globe", "Sites"), "pools" => ("pools", "Application Pools"),
@@ -439,8 +470,8 @@ public sealed partial class MainWindow : Window
         var pool = PoolOf(site);
         var deployment = site?.Deployment;
         var busy = deployment?.Step is { } step ? $"Updating: {step}..." : null;
-        _problem.Text = (_components is null ? _connectionProblem : "") ?? busy ?? (site is null ? null : ShareText(site)) ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
-        _problem.Foreground = Brush.Parse(busy is null && (site is null || _problem.Text != ShareText(site) || _problem.Text.StartsWith("Sharing does", StringComparison.Ordinal)) ? "#A80000" : "#1E395B");
+        _problem.Text = _server.Work ?? (_components is null ? _server.Problem : "") ?? busy ?? (site is null ? null : ShareText(site)) ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
+        _problem.Foreground = Brush.Parse(_server.Work is null && busy is null && (site is null || _problem.Text != ShareText(site) || _problem.Text.StartsWith("Sharing does", StringComparison.Ordinal)) ? "#A80000" : "#1E395B");
         _problem.IsVisible = _problem.Text != "";
 
         List<string> path = [machine];
@@ -454,29 +485,32 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTree()
     {
-        var sites = _state?.Sites.OrderBy(s => s.Config.Name, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
-        var key = string.Join('|', sites.Select(s => $"{s.Config.Id}/{s.Config.Name}/{BadgeOf(s)}")) + (_state is null);
+        var key = string.Join('\n', _servers.Select(c => $"{c.Title}/{c.State is null}/" + string.Join('|', SitesOf(c).Select(s => $"{s.Config.Id}/{s.Config.Name}/{BadgeOf(s)}"))));
         _selectingInCode = true;
         if (key != _treeKey)
         {
             _treeKey = key;
-            var server = Node((_state?.Machine ?? Environment.MachineName).ToUpperInvariant(), "server", new("server"), _state is null ? "warning-badge" : null);
-            if (_state is not null)
+            var closed = Nodes(_tree.Items).Where(n => !n.IsExpanded).Select(n => n.Tag).ToHashSet(); // stays closed
+            _tree.Items.Clear();
+            foreach (var connection in _servers)
             {
-                server.Items.Add(Node("Application Pools", "pools", new("pools"), null));
-                var folder = Node("Sites", "folder", new("sites"), null);
-                foreach (var site in sites) folder.Items.Add(Node(site.Config.Name, "globe", new("site", site.Config.Id), BadgeOf(site)));
+                var server = Node(connection.Title, "server", new("server", 0, connection), connection.State is null ? "warning-badge" : null);
+                _tree.Items.Add(server);
+                if (connection.State is null) continue;
+                server.Items.Add(Node("Application Pools", "pools", new("pools", 0, connection), null));
+                var folder = Node("Sites", "folder", new("sites", 0, connection), null);
+                foreach (var site in SitesOf(connection)) folder.Items.Add(Node(site.Config.Name, "globe", new("site", site.Config.Id, connection), BadgeOf(site)));
                 server.Items.Add(folder);
             }
-            _tree.Items.Clear();
-            _tree.Items.Add(server);
+            foreach (var node in Nodes(_tree.Items).Where(n => closed.Contains(n.Tag)).ToList()) node.IsExpanded = false;
         }
         // Features of a site belong to that site in the tree.
-        var wanted = _location.SiteId != 0 ? new Location("site", _location.SiteId) : _location.Page is "sites" or "pools" ? _location : new("server");
+        var wanted = _location.SiteId != 0 ? new Location("site", _location.SiteId, _server) : _location.Page is "sites" or "pools" ? _location : new("server", 0, _server);
         _tree.SelectedItem = Nodes(_tree.Items).FirstOrDefault(n => wanted.Equals(n.Tag));
         _selectingInCode = false;
 
         static IEnumerable<TreeViewItem> Nodes(ItemCollection items) => items.OfType<TreeViewItem>().SelectMany(i => Nodes(i.Items).Prepend(i));
+        static List<SiteState> SitesOf(Connection c) => c.State?.Sites.OrderBy(s => s.Config.Name, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
         static string? BadgeOf(SiteState s) => s.State != RunState.Started ? "stopped-badge" : s.Problem is not null ? "warning-badge" : null;
         static TreeViewItem Node(string text, string icon, Location target, string? badge)
         {
@@ -524,11 +558,13 @@ public sealed partial class MainWindow : Window
     private void UpdateActions()
     {
         List<ActionLink> links = [];
-        if (_state is null)
+        if (_state is null && _server.Remote is { } remote) links.AddRange(RemoteLinks(remote));
+        else if (_state is null)
         {
             links.Add(new("Try to connect again", "restart", RefreshAsync));
             links.Add(new("View Components", "components", () => Visit(new("components"))));
             if (LocalServer.CanStart && !Setup.IsNeeded) links.AddRange([ActionLink.Header("Manage Server"), new("Start", "start", StartServerAsync)]);
+            links.AddRange(ConnectionLinks());
         }
         else
         {
@@ -566,24 +602,30 @@ public sealed partial class MainWindow : Window
         var button = new Button { Classes = { "link" }, IsEnabled = link.Enabled, Content = Ui.Row(icon, text) };
         ToolTip.SetTip(button, link.Tip);
         ToolTip.SetShowOnDisabled(button, true);
-        button.Click += async (_, _) =>
-        {
-            // The newest version of this link, which holds the current settings of the site.
-            try { await _currentLinks[index].Run!(); }
-            catch (Exception e) when (e is ControlException or ConfigException) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
-            await RefreshAsync();
-        };
+        // The newest version of this link, which holds the current settings of the site.
+        button.Click += (_, _) => _ = RunAsync(_currentLinks[index].Run!);
         return button;
+    }
+
+    /// <summary>Everything that changes something goes through here.</summary>
+    private async Task RunAsync(Func<Task> work)
+    {
+        _running++;
+        try { await work(); }
+        catch (Exception e) when (e is ControlException or ConfigException or SetupException) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
+        finally { _running--; }
+        await RefreshAsync();
     }
 
     private IEnumerable<ActionLink> ServerLinks()
     {
         yield return ActionLink.Header("Manage Server");
-        if (LocalServer.CanStart)
+        if (_server.Remote is not null || LocalServer.CanStart)
         {
             yield return new("Restart", "restart", async () =>
             {
                 if (!await MessageDialog.AskAsync(this, "Restart Server", "All sites are unavailable for a moment. Continue?")) return;
+                if (_server.Remote is not null) { await ServiceAsync("restart", "Restarting the server..."); return; }
                 await StopServerAsync();
                 await StartServerAsync();
             });
@@ -594,6 +636,7 @@ public sealed partial class MainWindow : Window
         yield return new("GitHub Access...", "deploy", () => new GitHubAccessDialog(_control, _state!.HasGitHubToken).ShowDialog<bool?>(this), Tip: "Lets this server read your private repositories.");
         yield return new("Trusted Proxies...", "settings", () => new TrustedProxiesDialog(_control, _state!.TrustedProxies).ShowDialog<bool?>(this), Tip: "For a server that receives visitors and forwards them to this one.");
         foreach (var link in ServerSettingLinks()) yield return link;
+        foreach (var link in ConnectionLinks()) yield return link;
     }
 
     private IEnumerable<ActionLink> DeploymentLinks(SiteState site, DeploymentRow? selected)
@@ -640,7 +683,7 @@ public sealed partial class MainWindow : Window
         {
             yield return new("Advanced Settings...", null, () => EditPoolAsync(config.ApplicationPool), Tip: "Environment variables, time limits and rapid-fail protection.");
             yield return ActionLink.Separator;
-            yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)), Tip: "Opens the folder of this website.");
+            if (_server.Remote is null) yield return new("Explore", "folder", () => Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(config.PhysicalPath)), Tip: "Opens the folder of this website.");
         }
         yield return new("Remove", "remove", async () =>
         {
@@ -655,7 +698,7 @@ public sealed partial class MainWindow : Window
         yield return new("Stop", "stop", () => ActAsync("stop", "Stopping..."), running);
         yield return ActionLink.Header("Browse Website");
         foreach (var binding in config.Bindings)
-            yield return new($"Browse {(binding.Host == "" ? binding.Address : binding.Host)}:{binding.Port}", "globe", () => Launcher.LaunchUriAsync(Ui.Address(binding)), running);
+            yield return new($"Browse {(binding.Host == "" ? binding.Address : binding.Host)}:{binding.Port}", "globe", () => Launcher.LaunchUriAsync(Ui.Address(binding, _server.Remote)), running);
     }
 
     private IEnumerable<ActionLink> PoolLinks(PoolState? pool)

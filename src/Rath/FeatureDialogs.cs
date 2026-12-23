@@ -234,8 +234,8 @@ internal sealed class ErrorPagesDialog : Dialog
     public ErrorPagesDialog(ControlClient control, SiteConfig site) : base("Error Pages", 500, help: "error-pages")
     {
         (_control, _site) = (control, site);
-        _files = [.. Kinds.Select(k => new FileField(site.ErrorPages.GetValueOrDefault(k.Status, ""), "Select an HTML file", "*.html", "*.htm"))];
-        var body = Ui.Column(8, Ui.Text("Shows your own page instead of the plain one of the server. Choose an HTML file for each error, or leave it empty."));
+        _files = [.. Kinds.Select(k => new FileField(site.ErrorPages.GetValueOrDefault(k.Status, ""), control.Remote is null, "Select an HTML file", "*.html", "*.htm"))];
+        var body = Ui.Column(8, Ui.Text("Shows your own page instead of the plain one of the server. " + (control.Remote is null ? "Choose an HTML file for each error, or leave it empty." : "Enter the path of an HTML file on the server for each error, or leave it empty.")));
         for (var i = 0; i < Kinds.Length; i++) body.Children.Add(Ui.Field($"{Kinds[i].Status} {Kinds[i].Text}:", _files[i], "error-pages#page"));
         body.Children.Add(Ui.Note("The page must be complete by itself: a picture or style sheet of a website that does not work cannot be shown either."));
         SetBody(body);
@@ -290,15 +290,17 @@ internal sealed class FileField : Grid
 {
     private readonly TextBox _path;
 
-    public FileField(string path, string title, params string[] patterns)
+    /// <param name="browse">False for a file on another server, which can only be typed.</param>
+    public FileField(string path, bool browse, string title, params string[] patterns)
     {
         ColumnDefinitions = new("*,Auto");
         _path = new() { Text = path };
-        var browse = Ui.DialogButton("...", () => _ = BrowseAsync(title, patterns));
-        browse.MinWidth = 28;
-        browse.Margin = new Thickness(5, 0, 0, 0);
+        var button = Ui.DialogButton("...", () => _ = BrowseAsync(title, patterns));
+        button.MinWidth = 28;
+        button.Margin = new Thickness(5, 0, 0, 0);
+        button.IsVisible = browse;
         Children.Add(_path);
-        Children.Add(browse.At(0, 1));
+        Children.Add(button.At(0, 1));
     }
 
     public string Value => Read.Text(_path);
@@ -319,7 +321,7 @@ internal sealed class CopySiteDialog : Dialog
     private readonly SiteConfig _site;
     private readonly bool _test;
     private readonly TextBox _name, _branch;
-    private readonly PathField _path = new("");
+    private readonly PathField _path = new("", remote: null); // on another server this kind of website is not copied
     private readonly BindingFields _binding;
     public SaveResult? Result { get; private set; }
 
@@ -460,8 +462,9 @@ internal sealed class QrDialog : Dialog
     }
 
     /// <summary>A phone cannot use "localhost", so a site without a name gets the address of this computer in the network.</summary>
-    public static IReadOnlyList<Uri> AddressesOf(SiteConfig site, string? shared)
+    public static IReadOnlyList<Uri> AddressesOf(SiteConfig site, string? shared, RemoteServer? server)
     {
+        if (server is not null) return [.. (shared is null ? [] : new[] { new Uri(shared) }).Concat(site.Bindings.Select(b => Ui.Address(b, server))).Distinct()];
         var own = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up && n.GetIPProperties().GatewayAddresses.Count > 0).SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => a.Address)
             .FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(a))?.ToString();

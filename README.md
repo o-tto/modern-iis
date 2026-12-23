@@ -48,7 +48,7 @@ The installed server works like IIS with its application pools:
 - **Every site has its own user**, without a password: `Modern IIS\<pool>` on Windows, `modern-iis-<pool>-<number>` on Linux. **Worker Processes** shows it. A site that is broken into cannot read the settings, the certificate keys, the GitHub token or the folders of other sites, and cannot manage the server.
 - **Apps can do their normal work**: write in their own folder, use temporary files, open databases and call other servers.
 - **The proxy**, which is the only part that visitors reach, has its own restricted user too. So do builds from GitHub.
-- **The manager** talks to the server inside the computer, never over the network. Only administrators and the person who installed it can use it.
+- **The manager** talks to the server inside the computer, and to other servers only through SSH. Nothing extra listens on the network. Only administrators and the person who installed it can use it.
 
 One thing to know: a folder that every user of the computer may read, such as a new folder directly in `C:\`, can on Windows also be read by every site, just as with IIS. Keep passwords out of such folders, or close them.
 
@@ -95,6 +95,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 - Notifications by e-mail or on your phone, and a status page
 - Backup of everything in one encrypted file, also to move to another computer
 - Dynamic DNS, a temporary address to share a site, QR codes, and dropping a folder or zip file on the window
+- Several servers in one window: manage, install and update Modern IIS on other Linux servers over SSH
 - Live console output, events and worker processes in the manager
 
 ## What to put in a site

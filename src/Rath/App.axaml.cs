@@ -22,6 +22,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (SshQuestions.Answer(args) is { } answered) return answered; // started by ssh for a password
         switch (args)
         {
             case ["--setup", ..]: return Setup.RunAsync(args[1..]).GetAwaiter().GetResult();

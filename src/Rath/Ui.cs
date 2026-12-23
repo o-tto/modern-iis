@@ -98,9 +98,10 @@ internal static class Ui
 
     public static string Describe(BindingConfig b) => $"{(b.Host == "" ? "" : b.Host + " on ")}{b.Address}:{b.Port} ({b.Protocol})";
 
-    public static Uri Address(BindingConfig b)
+    /// <param name="server">The server of this website, or null for this computer.</param>
+    public static Uri Address(BindingConfig b, RemoteServer? server = null)
     {
-        var host = b.Host != "" ? b.Host.Replace("*.", "www.") : b.Address == "*" ? "localhost" : b.Address.Contains(':') ? $"[{b.Address}]" : b.Address;
-        return new UriBuilder(b.Protocol, host, b.Port).Uri;
+        var host = b.Host != "" ? b.Host.Replace("*.", "www.") : b.Address == "*" || server is not null && b.Address == "127.0.0.1" ? server?.Address.Host ?? "localhost" : b.Address;
+        return new UriBuilder(b.Protocol, host.Contains(':') ? $"[{host}]" : host, b.Port).Uri;
     }
 }

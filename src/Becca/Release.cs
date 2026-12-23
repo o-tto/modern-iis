@@ -9,6 +9,7 @@ public sealed record Release(Version Version, Uri Download, string Sha256, long 
     /// <summary>Where the versions are published. The manager reads it without signing in, so it has to be public.</summary>
     public const string Repository = "o-tto/modern-iis";
     public const string Latest = $"https://api.github.com/repos/{Repository}/releases/latest";
+    public static string At(Version version) => $"https://api.github.com/repos/{Repository}/releases/tags/v{version}";
     private const long MaxSize = 500_000_000;
 
     /// <summary>Such as 1.2.0. This is the version of all parts, because they are built together.</summary>

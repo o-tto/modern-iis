@@ -124,6 +124,24 @@ internal sealed partial class Supervisor : IHostedService
 
     // ---- What the GUI sees ----
 
+    private (long Time, string[] Found) _addresses = (long.MinValue, []);
+
+    /// <summary>The manager asks for the state every second, and network cards change less often.</summary>
+    private string[] NetworkAddresses()
+    {
+        var now = Environment.TickCount64;
+        if (_addresses.Time != long.MinValue && now - _addresses.Time < 30_000) return _addresses.Found;
+        string[] found = [];
+        try
+        {
+            found = [.. System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => a.Address)
+                .Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(a)).Select(a => a.ToString()).Distinct()];
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { }
+        _addresses = (now, found);
+        return found;
+    }
+
     public ServerState Describe()
     {
         var config = _store.Current;
@@ -134,7 +152,7 @@ internal sealed partial class Supervisor : IHostedService
             [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent()) 
         {
             Secrets = _secrets.Known, Tasks = [.. config.Tasks.Select(_tasks.Describe)], Settings = new(config.Notifications, config.DynamicDns, config.StatusPage, config.SignInProviders),
-            Dns = _dns.State, Shares = _sharing.Describe(), StatusPath = config.StatusPage.On ? "/" + _secrets.StatusKey : "", IsInstalled = Environment.IsPrivilegedProcess,
+            Dns = _dns.State, Shares = _sharing.Describe(), StatusPath = config.StatusPage.On ? "/" + _secrets.StatusKey : "", IsInstalled = Environment.IsPrivilegedProcess, Addresses = NetworkAddresses(),
         };
     }
 

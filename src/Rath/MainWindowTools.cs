@@ -47,7 +47,7 @@ public sealed partial class MainWindow
             case "slowest": return _list = List(null, ("Page", "Path", 0), ("Requests", "Requests", 85), ("Errors", "Errors", 75), ("Average", "Average", 95), ("Slowest", "Slowest", 95));
             case "errors": return _list = List(row => _ = MessageDialog.ShowAsync(this, "Error", ((ErrorRow)row).Text), ("Count", "Count", 60), ("Last time", "Last", 130), ("First time", "First", 130), ("Message", "Text", 0));
             case "load": return _load = new LoadCharts();
-            case "tasks": return _list = List(row => _ = EditTaskAsync(((TaskRow)row).Name), ("Name", "Name", 100), ("Website", "Site", 85), ("Task", "Task", 110), ("When", "When", 90), ("Last run", "LastRun", 95), ("Result", "Result", 0));
+            case "tasks": return _list = List(row => _ = RunAsync(() => EditTaskAsync(((TaskRow)row).Name)), ("Name", "Name", 100), ("Website", "Site", 85), ("Task", "Task", 110), ("When", "When", 90), ("Last run", "LastRun", 95), ("Result", "Result", 0));
             default: return null;
         }
     }
@@ -99,16 +99,17 @@ public sealed partial class MainWindow
         yield return new("Security Check", "restrict", () => SecurityAsync(config), Tip: "Looks at what makes this website easy to attack.");
         yield return new("Open the Firewall", "unlock", async () =>
         {
-            if (!await MessageDialog.AskAsync(this, "Open the Firewall", OperatingSystem.IsWindows() ? "Other computers can then reach all websites on this server. Continue?" : "Other computers can then reach the ports of this website. Continue?")) return;
+            if (!await MessageDialog.AskAsync(this, "Open the Firewall", _server.Remote is null && OperatingSystem.IsWindows() ? "Other computers can then reach all websites on this server. Continue?" : "Other computers can then reach the ports of this website. Continue?")) return;
             await _control.OpenFirewallAsync(config.Id);
-            await MessageDialog.ShowAsync(this, "Open the Firewall", "The firewall of this computer now lets visitors in.");
+            await MessageDialog.ShowAsync(this, "Open the Firewall", "The firewall of the server now lets visitors in.");
         }, Tip: "Lets visitors on other computers in.");
         yield return ActionLink.Header("Share and Copy");
         var share = _state!.Shares.FirstOrDefault(s => s.SiteId == config.Id);
         if (share is null) yield return new("Share for an Hour...", "share", () => ShareAsync(config), site.State == RunState.Started, "Gives this website a temporary address on the internet.");
         else yield return new("Stop Sharing", "share", () => _control.StopSharingAsync(config.Id), Tip: share.Address);
-        yield return new("QR Code...", "qr", () => new QrDialog(config.Name, QrDialog.AddressesOf(config, share?.Address)).ShowDialog<bool?>(this), Tip: "Opens this website on a phone.");
-        yield return new("Copy Website...", "files", () => CopyAsync(config, test: false), Tip: "Makes a second website with the same settings and files.");
+        yield return new("QR Code...", "qr", () => new QrDialog(config.Name, QrDialog.AddressesOf(config, share?.Address, _server.Remote)).ShowDialog<bool?>(this), Tip: "Opens this website on a phone.");
+        var hasFolder = config.Type != SiteType.Proxy && config.Deployment is null;
+        if (_server.Remote is null || !hasFolder) yield return new("Copy Website...", "files", () => CopyAsync(config, test: false), Tip: "Makes a second website with the same settings and files.");
         if (config.Deployment is not null && config.TestOf is null) yield return new("Add Test Version...", "deploy", () => CopyAsync(config, test: true), Tip: "Runs another branch at its own address, next to this website.");
         if (config.TestOf is not null)
             yield return new("Put Test Version in Use", "start", async () =>
@@ -116,7 +117,7 @@ public sealed partial class MainWindow
                 var real = _state.Sites.FirstOrDefault(s => s.Config.Id == config.TestOf)?.Config.Name;
                 if (await MessageDialog.AskAsync(this, "Put Test Version in Use", $"Visitors of '{real}' get this version from now on, and the version they have now becomes the test version. Each website keeps its own data. Both are built again, and you can put it back in the same way. Continue?")) await _control.SwapTestAsync(config.Id);
             }, site.State == RunState.Started, "The two websites change branches.");
-        if (config.Type != SiteType.Proxy && config.Deployment is null) yield return new("Update from Zip File...", "folder", () => UpdateFromZipAsync(site), Tip: "Replaces the files of this website. You can also drop a folder or zip file on this window.");
+        if (_server.Remote is null && hasFolder) yield return new("Update from Zip File...", "folder", () => UpdateFromZipAsync(site), Tip: "Replaces the files of this website. You can also drop a folder or zip file on this window.");
     }
 
     private async Task ShowCheckAsync(string title, string good, string help, Task<CheckItem[]> check, string? action = null, Func<Task>? run = null)
@@ -165,7 +166,7 @@ public sealed partial class MainWindow
     {
         DragDrop.SetAllowDrop(this, true);
         DragDrop.AddDragOverHandler(this, (_, e) => e.DragEffects = e.DataTransfer.Contains(DataFormat.File) && _state is not null ? DragDropEffects.Copy : DragDropEffects.None);
-        DragDrop.AddDropHandler(this, (_, e) => { if (e.DataTransfer.TryGetFiles() is { Length: > 0 } files && files[0].TryGetLocalPath() is { } path) _ = DropAsync(path); });
+        DragDrop.AddDropHandler(this, (_, e) => { if (e.DataTransfer.TryGetFiles() is { Length: > 0 } files && files[0].TryGetLocalPath() is { } path) _ = RunAsync(() => DropAsync(path)); });
     }
 
     private async Task DropAsync(string source)
@@ -173,6 +174,7 @@ public sealed partial class MainWindow
         if (_state is null) return;
         try
         {
+            if (_server.Remote is { } remote) throw new ConfigException($"Files can only be dropped on a server on this computer. Copy them to {remote.Address.Title} yourself, or let it get the website from GitHub.");
             if (!Directory.Exists(source) && !source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new ConfigException("Drop a folder or a zip file with a website.");
             if (CurrentSite is { Config: { Type: not SiteType.Proxy, Deployment: null } } site) await UpdateFilesAsync(site, source);
             else await AddDroppedAsync(source);

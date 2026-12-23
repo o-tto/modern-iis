@@ -49,6 +49,9 @@ jobs:
         run: |
           sudo apt-get install --yes acl
           sudo CI=true bash build/check.sh
+      - name: Install and manage it on another server (Linux)
+        if: runner.os == 'Linux'
+        run: bash build/check-remote.sh "$PWD/release/${{ matrix.rid }}/${{ matrix.file }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.rid }}

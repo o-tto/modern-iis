@@ -17,3 +17,5 @@ Say the server `datacenter` receives the visitors and has address 10.8.0.1, and 
 1. Connect both with a VPN such as WireGuard, so that nothing at home is open to the internet.
 2. On `home`, add the website with http, port 8080 and host name `shop.example.com`. Add 10.8.0.1 to **Trusted Proxies...** in the Actions pane of the server.
 3. On `datacenter`, add a website with **Another web server (reverse proxy)**, the address `http://10.8.0.2:8080`, and an https binding for `shop.example.com`.
+
+You can manage both servers in one window: see [Connections](connections).

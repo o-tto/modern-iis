@@ -5,6 +5,8 @@ using Microsoft.Extensions.Logging;
 using ModernIIS.Becca;
 using ModernIIS.Karen;
 
+if (SshQuestions.Answer(args) is { } answered) return answered;
+
 // The background service is started with "--service" and the user who may manage it.
 var manager = args is ["--service", var user] ? user : null;
 var locations = manager is null ? Locations.ForServer() : Locations.ForService();
@@ -19,6 +21,21 @@ if (args is ["--stop"])
     try { await client.ShutdownAsync(); Console.WriteLine("Modern IIS is stopped."); return 0; }
     catch (ControlException e) when (e.InnerException is not null and not TimeoutException) { return 0; } // it was not running
     catch (ControlException e) { Console.Error.WriteLine(e.Message); return 1; }
+}
+// What the manager on another computer starts over SSH. The rights are those of the user who signed in.
+if (args is ["--relay"]) return await Relay.RunAsync(Locations.ForClient().ControlEndpoint);
+if (args is ["--access" or "--give-access", var folder, var account])
+{
+    try
+    {
+        if (!Directory.Exists(folder)) { Console.WriteLine("missing"); return 0; }
+        if (args[0] == "--give-access") InstalledService.GiveAccess(folder, account);
+        var access = InstalledService.HasAccess(folder, account);
+        if (access) InstalledService.KeepOtherSitesOut(folder, account);
+        Console.WriteLine(access ? "yes" : "no");
+        return 0;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(e.Message); return 1; }
 }
 FileStream singleInstance;
 ConfigStore store;

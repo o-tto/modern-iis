@@ -2,6 +2,10 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.5.0 {#v0-5-0}
+
+- [Connections](connections): manage Modern IIS on other Linux servers from one window, over SSH. The manager can also install and update it there.
+
 ## Version 0.4.1 {#v0-4-1}
 
 - Works on Linux computers with an ARM processor, such as a Raspberry Pi. They have their own file, `ModernIIS-arm64`.

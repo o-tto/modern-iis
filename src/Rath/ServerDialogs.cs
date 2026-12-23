@@ -132,7 +132,7 @@ internal sealed class StatusPageDialog : Dialog
         _on = new() { Content = "Make a status page", IsChecked = s.On };
         _port = Read.Box(s.Port);
         var body = Ui.Column(12, Ui.Option(_on, "status-page", "One page that shows whether every website works, for example on your phone. Nothing can be changed there."), Ui.Field("Port:", _port, "status-page#port", "A port that no website uses. The firewall and the router must let it through."));
-        if (state.StatusPath != "" && QrDialog.AddressesOf(new() { Name = "", PhysicalPath = "", ApplicationPool = "", Bindings = [new() { Port = s.Port }] }, null) is [var root, ..])
+        if (state.StatusPath != "" && QrDialog.AddressesOf(new() { Name = "", PhysicalPath = "", ApplicationPool = "", Bindings = [new() { Port = s.Port }] }, null, control.Remote) is [var root, ..])
         {
             var address = new Uri(root, state.StatusPath);
             body.Children.Add(Ui.Field("Address:", new TextBox { Text = address.ToString(), IsReadOnly = true }, "status-page#address", "Only people who know this address can see the page, so do not share it with everybody."));
@@ -230,7 +230,7 @@ internal sealed class BackupDialog : Dialog
 internal sealed class ImportCertificateDialog : Dialog
 {
     private readonly ControlClient _control;
-    private readonly FileField _file = new("", "Select a certificate", "*.pfx", "*.p12", "*.pem");
+    private readonly FileField _file = new("", true, "Select a certificate", "*.pfx", "*.p12", "*.pem");
     private readonly TextBox _password = new() { PasswordChar = '*' };
 
     public ImportCertificateDialog(ControlClient control) : base("Import Certificate", 460, help: "certificates#import")

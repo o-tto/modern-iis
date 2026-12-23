@@ -93,6 +93,7 @@ internal sealed class BindingFields : StackPanel
     private readonly ComboBox _certificate = new() { Width = 370, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ControlClient _control;
     private readonly LetsEncryptConfig _letsEncrypt;
+    private readonly string _machine;
     private const string AllAddresses = "All Unassigned";
 
     public BindingFields(ControlClient control, ServerState state, BindingConfig binding)
@@ -100,11 +101,8 @@ internal sealed class BindingFields : StackPanel
         _control = control;
         _letsEncrypt = state.LetsEncrypt;
         Spacing = 8;
-        List<string> addresses = [AllAddresses, "127.0.0.1"];
-        try { addresses.AddRange(System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().SelectMany(i => i.GetIPProperties().UnicastAddresses).Select(a => a.Address)
-            .Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !System.Net.IPAddress.IsLoopback(a)).Select(a => a.ToString())); }
-        catch (System.Net.NetworkInformation.NetworkInformationException) { }
-        _address.ItemsSource = addresses;
+        _machine = state.Machine;
+        _address.ItemsSource = (string[])[AllAddresses, "127.0.0.1", .. state.Addresses];
         _address.Text = binding.Address == "*" ? AllAddresses : binding.Address;
         _port.Text = binding.Port.ToString();
         _host.Text = binding.Host;
@@ -129,7 +127,7 @@ internal sealed class BindingFields : StackPanel
         };
         Children.Add(Ui.Column(3,
             Ui.Row(Ui.Field("Type:", _type, "bindings#type"), Ui.Field("IP address:", _address, "bindings#address"), Ui.Field("Port:", _port, "bindings#port")),
-            Ui.Note("Normal ports are 80 for http and 443 for https. Keep All Unassigned to listen on every address of this computer.")));
+            Ui.Note("Normal ports are 80 for http and 443 for https. Keep All Unassigned to listen on every address of the server.")));
         Children.Add(Ui.Field("Host name:", _host, "bindings#host", "The name that visitors type, such as www.contoso.com or *.contoso.com. Leave it empty to answer to every name."));
         Children.Add(secure);
     }
@@ -153,7 +151,7 @@ internal sealed class BindingFields : StackPanel
             if (!await LetsEncryptDialog.EnsureAcceptedAsync((Window)TopLevel.GetTopLevel(this)!, _control, _letsEncrypt)) throw new ConfigException("Accept the terms of Let's Encrypt, or choose another certificate.");
         }
         // Without a host name the site answers to anything, which for a local site means the names of this machine.
-        IReadOnlyList<string> hosts = binding.Host != "" ? [binding.Host] : ["localhost", Environment.MachineName.ToLowerInvariant(), "127.0.0.1"];
+        IReadOnlyList<string> hosts = binding.Host != "" ? [binding.Host] : ["localhost", _machine.ToLowerInvariant(), "127.0.0.1"];
         return binding with { Certificate = await _control.AddCertificateAsync(new(source, hosts)) };
     }
 }
@@ -217,13 +215,15 @@ internal sealed class PathField : Grid
 {
     private readonly TextBox _path = new();
 
-    public PathField(string path)
+    /// <param name="remote">There the folder can only be typed.</param>
+    public PathField(string path, RemoteServer? remote)
     {
         ColumnDefinitions = new("*,Auto");
         _path.Text = path;
         var browse = Ui.DialogButton("...", () => _ = BrowseAsync());
         browse.MinWidth = 28;
         browse.Margin = new Thickness(5, 0, 0, 0);
+        browse.IsVisible = remote is null;
         Children.Add(_path);
         Children.Add(browse.At(0, 1));
     }
@@ -233,6 +233,7 @@ internal sealed class PathField : Grid
     /// <summary>Every site of the installed service has its own account, which cannot open the folders of a user by itself.</summary>
     public async Task OfferAccessAsync(ControlClient control, string pool)
     {
+        if (control.Remote is { } remote) { await OfferRemoteAccessAsync(control, remote, pool); return; }
         if (!Locations.UsesService || !Path.IsPathFullyQualified(Value) || Path.GetPathRoot(Value) == Value) return;
         try
         {
@@ -249,6 +250,13 @@ internal sealed class PathField : Grid
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.Principal.IdentityNotMappedException)
         { throw new ConfigException($"The site could not get access to {Value}: {e.Message}"); }
+    }
+
+    private async Task OfferRemoteAccessAsync(ControlClient control, RemoteServer remote, string pool)
+    {
+        if (!Value.StartsWith('/') || Value.Trim('/') == "" || await control.GetAccountAsync(pool) is not { Length: > 0 } account || await remote.HasAccessAsync(Value, account) is not false) return;
+        var window = (Window)TopLevel.GetTopLevel(this)!;
+        if (await MessageDialog.AskAsync(window, window.Title!, $"This site runs as its own user, which cannot use {Value} on {remote.Address.Title} yet. Give it access to this folder?")) await remote.GiveAccessAsync(Value, account);
     }
 
     private async Task BrowseAsync()
@@ -296,7 +304,7 @@ internal sealed class ForwardFields : StackPanel
         Spacing = 6;
         var choose = Ui.DialogButton("Choose file...", () => _ = ChooseAsync());
         var clear = Ui.DialogButton("Clear", () => { _authority = ""; Update(); });
-        Children.Add(Ui.Field("Address of the other server:", _target, "reverse-proxy#server", "Where this computer can reach the other server, with http or https and without a path, such as http://localhost:3000."));
+        Children.Add(Ui.Field("Address of the other server:", _target, "reverse-proxy#server", "Where the server of this website can reach the other one, with http or https and without a path, such as http://localhost:3000."));
         Children.Add(Ui.Field("Extra authority (optional):", Ui.Row(choose, clear, _authorityText), "reverse-proxy#authority", "Only needed when the other server uses https with a local certificate. Choose the file from Export Local Authority on that server."));
         Update();
     }
@@ -379,7 +387,7 @@ internal sealed class TrustedProxiesDialog : Dialog
 
 internal sealed class AddWebsiteDialog : Dialog
 {
-    private readonly ComboBox _source = new() { ItemsSource = new[] { "Folder on this machine", "GitHub repository", "Another web server (reverse proxy)" }, SelectedIndex = 0, Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox _source = new() { ItemsSource = new[] { "Folder on the server", "GitHub repository", "Another web server (reverse proxy)" }, SelectedIndex = 0, Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly RepositoryFields _repository = new(new() { Repository = "" });
     private readonly ForwardFields _forward = new("", "");
     private readonly ControlClient _control;
@@ -399,7 +407,7 @@ internal sealed class AddWebsiteDialog : Dialog
         (_control, _state) = (control, state);
         _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
-        _path = new(folder);
+        _path = new(folder, control.Remote);
         if (folder != "") _name.Text = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         var content = Ui.Column(8,
             Ui.Field("Physical path:", _path, "websites#path", "The folder that holds the finished website: the result of dotnet publish or npm run build, or the folder with index.html."),
@@ -460,7 +468,7 @@ internal sealed class BasicSettingsDialog : Dialog
     {
         (_control, _site) = (control, site);
         _name = new() { Text = site.Name };
-        _path = new(site.PhysicalPath);
+        _path = new(site.PhysicalPath, control.Remote);
         _type = new() { ItemsSource = new[] { ".NET app", "Static files", "Node.js app", "Python app" }, SelectedIndex = Math.Max(0, Array.IndexOf(Types, site.Type)), Width = 220 };
         _singlePage = new() { Content = "Single-page app", IsChecked = site.SinglePageApp };
         _redirect = new() { Content = "Redirect http visitors to https", IsChecked = site.RedirectToHttps, IsEnabled = site.RedirectToHttps || site.Bindings.Any(b => b.Protocol == "https") };
@@ -538,7 +546,7 @@ internal sealed class SiteBindingsDialog : Dialog
         _list.BorderThickness = new Thickness(1);
         var edit = Ui.DialogButton("Edit...", () => { if (_list.SelectedItem is Item i) Edit("Edit Site Binding", i.Binding, b => [.. _site.Bindings.Select(x => x == i.Binding ? b : x)]); });
         var remove = Ui.DialogButton("Remove", () => { if (_list.SelectedItem is Item i) _ = RemoveAsync(i); });
-        var browse = Ui.DialogButton("Browse", () => { if (_list.SelectedItem is Item i) _ = Launcher.LaunchUriAsync(Ui.Address(i.Binding)); });
+        var browse = Ui.DialogButton("Browse", () => { if (_list.SelectedItem is Item i) _ = Launcher.LaunchUriAsync(Ui.Address(i.Binding, control.Remote)); });
         var add = Ui.DialogButton("Add...", () => Edit("Add Site Binding", new(), b => [.. _site.Bindings, b]));
         void Update()
         {

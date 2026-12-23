@@ -12,7 +12,9 @@ internal static class Updates
 {
     private sealed record Memory(bool Automatic = true, DateTimeOffset Checked = default, string? Newest = null);
 
-    private static readonly string File = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "ModernIIS Manager", "updates.json");
+    /// <summary>What the manager remembers for this user.</summary>
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "ModernIIS Manager");
+    private static readonly string File = Path.Combine(Folder, "updates.json");
     private static Memory _memory = Load();
 
     /// <summary>A newer version than this one, or null.</summary>
@@ -31,16 +33,21 @@ internal static class Updates
 
     public static async Task<Release> CheckAsync()
     {
+        var release = await FindAsync(Release.Latest, Release.FileName);
+        Save(_memory with { Checked = DateTimeOffset.Now, Newest = release.Version.ToString() });
+        return release;
+    }
+
+    private static async Task<Release> FindAsync(string address, string fileName)
+    {
         using var client = Client(TimeSpan.FromSeconds(15));
         try
         {
-            using var response = await client.GetAsync(Release.Latest);
+            using var response = await client.GetAsync(address);
             // GitHub also says this about a repository that is private.
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new SetupException("No version has been published yet.");
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new SetupException("This version was not published.");
             response.EnsureSuccessStatusCode();
-            var release = Release.Parse(await response.Content.ReadAsStringAsync(), Release.FileName);
-            Save(_memory with { Checked = DateTimeOffset.Now, Newest = release.Version.ToString() });
-            return release;
+            return Release.Parse(await response.Content.ReadAsStringAsync(), fileName);
         }
         catch (FormatException e) { throw new SetupException(e.Message); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { throw new SetupException("GitHub cannot be reached. " + e.Message); }
@@ -51,8 +58,21 @@ internal static class Updates
     {
         var release = await CheckAsync();
         if (release.Version <= Release.Own) throw new SetupException("This is already the newest version.");
+        return await DownloadAsync(release, Release.FileName, progress);
+    }
+
+    /// <summary>This same version for another server, which can have another processor.</summary>
+    /// <returns>The file, and whether it has to be removed afterwards.</returns>
+    public static async Task<(string Path, bool IsTemporary)> GetOwnVersionAsync(string fileName, Action<int> progress)
+    {
+        if (Setup.IsPacked && !OperatingSystem.IsWindows() && fileName == Release.FileName) return (Environment.ProcessPath!, false);
+        return (await DownloadAsync(await FindAsync(Release.At(Release.Own), fileName), fileName, progress), true);
+    }
+
+    private static async Task<string> DownloadAsync(Release release, string fileName, Action<int> progress)
+    {
         var folder = Directory.CreateTempSubdirectory("modern-iis-").FullName;
-        var path = Path.Combine(folder, Release.FileName);
+        var path = Path.Combine(folder, fileName);
         try
         {
             using var client = Client(TimeSpan.FromMinutes(30));

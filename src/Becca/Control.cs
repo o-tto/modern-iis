@@ -20,6 +20,8 @@ public sealed record ServerState(
     public string StatusPath { get; init; } = "";
     /// <summary>Whether the server has the rights of the machine, and not those of a user.</summary>
     public bool IsInstalled { get; init; }
+    /// <summary>Of the network cards of the server.</summary>
+    public IReadOnlyList<string> Addresses { get; init; } = [];
 }
 
 /// <param name="Problem">Why visitors cannot reach the site although it is started, for example a port that is taken.</param>
@@ -87,31 +89,37 @@ public sealed record ApiError(string Error);
 
 public sealed class ControlException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Talks to Karen over a local socket or named pipe; nothing listens on the network.</summary>
+/// <summary>Talks to Karen over a local socket or named pipe, or over SSH to the socket of another server. Nothing listens on the network.</summary>
 public sealed class ControlClient : IDisposable
 {
     /// <summary>An older manager does not know every setting, and would remove what it does not know. So the server only takes changes from its own version.</summary>
     public const string VersionHeader = "ModernIIS-Version";
     private readonly HttpClient _http;
 
-    public ControlClient(string endpoint)
+    /// <summary>Null for the server on this machine.</summary>
+    public RemoteServer? Remote { get; }
+
+    public ControlClient(string endpoint) : this(token => OpenAsync(endpoint, token)) { }
+
+    /// <summary>Every connection is a sign-in on the other server, so only a few.</summary>
+    internal ControlClient(RemoteServer remote) : this(_ => remote.TakeAsync(), connections: 3) => Remote = remote;
+
+    internal static async ValueTask<Stream> OpenAsync(string endpoint, CancellationToken token)
     {
-        _http = new HttpClient(new SocketsHttpHandler
+        if (OperatingSystem.IsWindows())
         {
-            UseProxy = false,
-            ConnectCallback = async (_, token) =>
-            {
-                if (OperatingSystem.IsWindows())
-                {
-                    var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
-                    try { await pipe.ConnectAsync(2000, token); return pipe; }
-                    catch { await pipe.DisposeAsync(); throw; }
-                }
-                var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-                try { await socket.ConnectAsync(new UnixDomainSocketEndPoint(endpoint), token); return new NetworkStream(socket, ownsSocket: true); }
-                catch { socket.Dispose(); throw; }
-            },
-        })
+            var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
+            try { await pipe.ConnectAsync(2000, token); return pipe; }
+            catch { await pipe.DisposeAsync(); throw; }
+        }
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try { await socket.ConnectAsync(new UnixDomainSocketEndPoint(endpoint), token); return new NetworkStream(socket, ownsSocket: true); }
+        catch { socket.Dispose(); throw; }
+    }
+
+    private ControlClient(Func<CancellationToken, ValueTask<Stream>> connect, int connections = int.MaxValue)
+    {
+        _http = new HttpClient(new SocketsHttpHandler { UseProxy = false, MaxConnectionsPerServer = connections, ConnectCallback = (_, token) => connect(token) })
         { BaseAddress = new Uri("http://karen/"), Timeout = System.Threading.Timeout.InfiniteTimeSpan }; // every call has its own
         _http.DefaultRequestHeaders.Add(VersionHeader, Release.Own.ToString());
     }
@@ -207,6 +215,7 @@ public sealed class ControlClient : IDisposable
     /// <summary>Asks the server to stop, and waits until its process has ended. Sites get time to finish their requests.</summary>
     public async Task ShutdownAsync()
     {
+        if (Remote is not null) { await Remote.ServiceAsync("stop"); return; }
         var pid = await Send<int>(HttpMethod.Post, "shutdown");
         try { using var process = System.Diagnostics.Process.GetProcessById(pid); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2)); }
         catch (ArgumentException) { } // already gone
