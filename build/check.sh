@@ -66,9 +66,10 @@ if [ "${OS:-}" = Windows_NT ]; then
   pipe=ModernIIS.Karen.$(cygpath -w "$installed" | tr -d '\n' | tr a-z A-Z | sha256sum | cut -c1-16 | tr a-z A-Z) # see Locations.At
   ask 8025 pipe no --data-urlencode "name=$pipe"
   powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name like 'ModernIIS%' or Name='dotnet.exe'\" | ForEach-Object { \$o = Invoke-CimMethod \$_ -MethodName GetOwner; \$_.Name + ' runs as ' + \$o.Domain + '\\' + \$o.User }" | tee owners.txt
-  grep -q 'Runkle.exe runs as Modern IIS' owners.txt
+  grep -q 'Runkle.exe runs as Modern IIS' owners.txt; grep -q 'ModernIIS.shop.exe runs as Modern IIS.shop' owners.txt; grep -q 'ModernIIS.check.exe runs as Modern IIS.check' owners.txt
 else
-  ps -eo user:32,args | grep -E 'Karen|Runkle|Hank' | grep -v grep
+  ps -eo user:32,comm,args | grep ModernIIS | grep -v grep | tee owners.txt
+  grep -q '^modern-iis-shop.* ModernIIS.shop ' owners.txt; grep -q '^modern-iis-check.* ModernIIS.check ' owners.txt
 fi
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)

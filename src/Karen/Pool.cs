@@ -75,7 +75,7 @@ internal sealed class Pool
         if (program is null) return $"The program '{parts[0]}' was not found in the folder of the site or on this machine.";
         var environment = BuildEnvironment(new("", [], new Dictionary<string, string>(), Dotnet.FindRoot() ?? ""), 0);
         foreach (var name in new[] { "URLS", "ASPNETCORE_URLS", "PORT" }) environment.Remove(name);
-        var process = ChildProcess.StartApp(Config.Name + " task", Site.PhysicalPath, new(program, parts[1..], new Dictionary<string, string>(), ""), environment, _supervisor.Accounts.Of(Config));
+        var process = ChildProcess.StartApp(Site.PhysicalPath, new(program, parts[1..], new Dictionary<string, string>(), ""), environment, _supervisor.Accounts.Of(Config));
         string? last = null;
         var reading = process.Capture((isError, line) => { Output.Add(isError, line); if (line.Trim() != "") last = line.Trim(); });
         using (stop.Register(process.Kill))
@@ -94,7 +94,8 @@ internal sealed class Pool
         var process = _current;
         int failures;
         lock (_failures) failures = _failures.Count;
-        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config), State, process?.Pid, process?.MemoryBytes() ?? 0, process?.StartedAt, failures, Problem);
+        var (name, memory) = process?.Look() ?? ("", 0);
+        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config), State, process?.Pid, memory, process?.StartedAt, failures, Problem) { ProcessName = name };
     }
 
     private async Task RunAsync()
@@ -240,7 +241,7 @@ internal sealed class Pool
             var command = AppLocator.Find(Site, Config);
             port = FreePort();
             command = command with { Arguments = [.. command.Arguments.Select(a => a.Replace("{port}", port.ToString()))] };
-            process = ChildProcess.StartApp(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.Of(Config));
+            process = ChildProcess.StartSite(Config.Name, Site.PhysicalPath, command, BuildEnvironment(command, port), _supervisor.Accounts.Of(Config));
         }
         catch (Exception e)
         {
@@ -348,12 +349,12 @@ internal sealed class Pool
             environment["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
             environment["LANG"] = Environment.GetEnvironmentVariable("LANG") ?? "C.UTF-8";
         }
-        if (command.DotnetRoot != "") environment["DOTNET_ROOT"] = command.DotnetRoot;
         foreach (var (key, value) in command.Environment) environment[key] = value;
         foreach (var (key, value) in Config.Environment) environment[key] = value;
         environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
         // A line "Urls" in appsettings.json goes before ASPNETCORE_URLS, and this goes before that line.
         environment["URLS"] = $"http://127.0.0.1:{port}";
+        if (command.DotnetRoot != "") if (port != 0) environment["DOTNET_ROOT"] = command.DotnetRoot; else environment.TryAdd("DOTNET_ROOT", command.DotnetRoot); // the version that was chosen for this app
         environment["PORT"] = port.ToString(); // what Node.js and Python apps look at
         // For apps that call UseHttpsRedirection themselves.
         if (HttpsPort(Site) is { } https) environment.TryAdd("ASPNETCORE_HTTPS_PORT", https.ToString());

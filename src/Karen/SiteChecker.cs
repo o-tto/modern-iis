@@ -76,6 +76,13 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
 
     private static async Task<CheckItem> AnswerAsync(string address, SiteConfig site)
     {
+        var answer = await AskAsync(address, site);
+        return new(answer.Level, "Start page", answer.Text, answer.Level == CheckLevel.Problem && site.Type != SiteType.Proxy ? "troubleshooting#output" : "");
+    }
+
+    /// <summary>Gets the start page as a visitor would, but without the proxy, so that it does not count as a visit.</summary>
+    public static async Task<SiteAnswer> AskAsync(string address, SiteConfig site)
+    {
         try
         {
             using var http = Client();
@@ -86,12 +93,29 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
             var text = $"The start page answers with status {(int)answer.StatusCode} after {clock.ElapsedMilliseconds} ms.";
             return (int)answer.StatusCode switch
             {
-                >= 500 => Bad("Start page", text + " Look at the console output of the app.", "troubleshooting#output"),
-                404 => Warn("Start page", text + (site.Type == SiteType.Static ? $" There is no {site.Files.StartPage} in the folder." : " The app has no page at this address.")),
-                _ => Good("Start page", text),
+                >= 500 => new(CheckLevel.Problem, text + (site.Type == SiteType.Proxy ? "" : " Look at the console output of the app.")),
+                404 => new(CheckLevel.Warning, text + (site.Type == SiteType.Static ? $" There is no {site.Files.StartPage} in the folder." : " The app has no page at this address.")),
+                >= 300 and < 400 when answer.Headers.Location is { } to => new(CheckLevel.Good, $"{text} It sends visitors to {to}."),
+                _ => new(CheckLevel.Good, text, await TitleAsync(answer)),
             };
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { return Bad("Start page", e is OperationCanceledException ? "There is no answer within 10 seconds." : e.Message); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { return new(CheckLevel.Problem, e is OperationCanceledException ? "There is no answer within 10 seconds." : e.Message); }
+    }
+
+    /// <summary>From the first part of the page. Only for people to look at, so without it nothing is wrong.</summary>
+    private static async Task<string> TitleAsync(HttpResponseMessage answer)
+    {
+        if (answer.Content.Headers.ContentType?.MediaType != "text/html") return "";
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var body = await answer.Content.ReadAsStreamAsync(limit.Token);
+            var start = new byte[32 * 1024];
+            var text = System.Text.Encoding.UTF8.GetString(start, 0, await body.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false, limit.Token));
+            var title = System.Text.RegularExpressions.Regex.Match(text, "<title[^>]*>([^<]{1,300})</title>", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Groups[1].Value;
+            return string.Join(' ', WebUtility.HtmlDecode(title).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch (Exception e) when (e is IOException or HttpRequestException or OperationCanceledException) { return ""; }
     }
 
     private async Task<CheckItem> NameAsync(string host)

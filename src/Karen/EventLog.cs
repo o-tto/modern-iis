@@ -65,5 +65,6 @@ internal sealed class OutputBuffer
     }
 
     public OutputLine[] Recent() { lock (_lines) return [.. _lines]; }
-    public string? LastError(DateTimeOffset since) { lock (_lines) return _lines.LastOrDefault(l => l.IsError && l.Time >= since && !string.IsNullOrWhiteSpace(l.Text))?.Text; }
+    /// <summary>The lines of .NET that tell where it went wrong come after the error itself, and say little without it.</summary>
+    public string? LastError(DateTimeOffset since) { lock (_lines) return _lines.LastOrDefault(l => l.IsError && l.Time >= since && l.Text.Trim() is { Length: > 0 } text && !text.StartsWith("at ", StringComparison.Ordinal) && !text.StartsWith("---", StringComparison.Ordinal))?.Text; }
 }

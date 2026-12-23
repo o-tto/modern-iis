@@ -2,6 +2,9 @@
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <OutputType>Exe</OutputType>
+    <!-- What Task Manager shows. -->
+    <AssemblyTitle>Modern IIS Server (Karen)</AssemblyTitle>
+    <ApplicationIcon>../Rath/Logo/logo.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
@@ -17,4 +20,10 @@
     <ProjectReference Include="../Atticus/Atticus.csproj" />
     <ProjectReference Include="../Ashby/Ashby.csproj" />
   </ItemGroup>
+  <!-- The small program that .NET puts next to an app, still without the name of one. See ProgramNames.cs. Linux does not need it. -->
+  <Target Name="AddWorkerTemplate" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveFrameworkReferences">
+    <ItemGroup Condition="$(AppHostSourcePath.EndsWith('.exe'))">
+      <None Include="$(AppHostSourcePath)" Link="worker.template" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

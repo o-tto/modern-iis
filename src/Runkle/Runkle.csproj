@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- What Task Manager shows. -->
+    <AssemblyTitle>Modern IIS Proxy (Runkle)</AssemblyTitle>
+    <ApplicationIcon>../Rath/Logo/logo.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>

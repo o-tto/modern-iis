@@ -7,7 +7,8 @@ namespace ModernIIS.Karen;
 
 internal sealed class AppNotFoundException(string message) : Exception(message);
 
-internal sealed record AppCommand(string Program, IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string DotnetRoot, string? Warning = null);
+/// <param name="Title">What the program sees as its own name on Linux, when that matters to it.</param>
+internal sealed record AppCommand(string Program, IReadOnlyList<string> Arguments, IReadOnlyDictionary<string, string> Environment, string DotnetRoot, string? Warning = null, string? Title = null);
 
 /// <summary>Works out how to run a site from the files in its folder.</summary>
 internal static class AppLocator
@@ -56,7 +57,8 @@ internal static class AppLocator
         if (start == "") start = new[] { "app.py", "main.py", "server.py" }.FirstOrDefault(f => File.Exists(Path.Combine(folder, f))) ?? throw new AppNotFoundException($"There is no app.py or main.py in {folder}. Enter the start command in Advanced Settings.");
         var environment = new Dictionary<string, string> { ["PYTHONUNBUFFERED"] = "1", ["HOST"] = "127.0.0.1" };
         if (Directory.Exists(Path.Combine(folder, Packages))) environment["PYTHONPATH"] = Path.Combine(folder, Packages);
-        return new(program, WithoutProgram(start, "python"), environment, "");
+        // Python finds the packages of its environment through this name.
+        return new(program, WithoutProgram(start, "python"), environment, "", Title: program);
     }
 
     /// <summary>Where a build from a repository puts the packages of a Python app.</summary>

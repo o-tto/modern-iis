@@ -41,6 +41,8 @@ catch (Exception e) when (e is InvalidOperationException or ConfigException or I
     return 1;
 }
 File.Delete(Path.Combine(locations.Data, Locations.StartProblem));
+// The data of the service is closed to the sites, so there it is next to the program.
+ProgramNames.Prepare(Path.Combine(manager is null ? locations.Data : AppContext.BaseDirectory, "workers"));
 
 using (singleInstance)
 {

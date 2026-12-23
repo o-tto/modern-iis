@@ -41,7 +41,11 @@ public sealed record Statistics(DateTimeOffset Start, double StepSeconds, long R
 
 /// <param name="Account">The user that the app runs as.</param>
 public sealed record PoolState(
-    PoolConfig Config, string Site, string Account, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem);
+    PoolConfig Config, string Site, string Account, RunState State, int? Pid, long MemoryBytes, DateTimeOffset? StartedAt, int RecentFailures, string? Problem)
+{
+    /// <summary>What Task Manager and similar programs show.</summary>
+    public string ProcessName { get; init; } = "";
+}
 
 /// <param name="Problem">Why there is no certificate yet, or why it could not be renewed.</param>
 public sealed record CertificateState(CertificateConfig Config, string? IssuedBy, DateTimeOffset? Expires, string? Thumbprint, string? Problem);
@@ -56,6 +60,9 @@ public sealed record LoadPoint(DateTimeOffset Time, double Cpu, long Memory);
 public enum CheckLevel { Good, Warning, Problem }
 /// <param name="Help">An article that explains it, or empty.</param>
 public sealed record CheckItem(CheckLevel Level, string Title, string Text, string Help = "");
+/// <param name="Text">What the start page did, or why it did not answer.</param>
+/// <param name="Title">Of that page, or empty.</param>
+public sealed record SiteAnswer(CheckLevel Level, string Text, string Title = "");
 public sealed record TaskState(TaskConfig Config, DateTimeOffset? LastRun, string? Result, bool Failed, bool IsBusy);
 public sealed record DnsState(string? Address, DateTimeOffset? Updated, string? Problem);
 /// <param name="Address">Null until the service has given one.</param>
@@ -152,6 +159,8 @@ public sealed class ControlClient : IDisposable
     /// <param name="site">The test version.</param>
     public Task SwapTestAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/swap");
     public Task<CheckItem[]> CheckSiteAsync(int site) => Send<CheckItem[]>(HttpMethod.Get, $"sites/{site}/check", limit: Slow);
+    /// <summary>Asks the site itself for its start page. This does not count as a visitor.</summary>
+    public Task<SiteAnswer> GetAnswerAsync(int site) => Send<SiteAnswer>(HttpMethod.Get, $"sites/{site}/answer", limit: Slow);
     public Task<CheckItem[]> CheckSecurityAsync(int site) => Send<CheckItem[]>(HttpMethod.Get, $"sites/{site}/security", limit: Slow);
     public Task<CheckItem[]> CheckNewAsync(NewSite site) => Send<CheckItem[]>(HttpMethod.Post, "check", site, Slow);
     public Task OpenFirewallAsync(int site) => Send<object>(HttpMethod.Post, $"sites/{site}/firewall", limit: Slow);

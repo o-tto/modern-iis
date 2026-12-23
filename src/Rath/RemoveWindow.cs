@@ -31,7 +31,7 @@ internal sealed class RemoveWindow : Window
         });
         var buttons = Ui.Row(remove, cancel);
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        Content = new Border { Padding = new Thickness(18), Child = Ui.Column(14, Ui.Row(Icons.Get("server", 40), Ui.Text("Remove Modern IIS", 19, color: "#1E395B")), text, progress, buttons) };
+        Content = new Border { Padding = new Thickness(18), Child = Ui.Column(14, Ui.Row(Logo.Get(40), Ui.Text("Remove Modern IIS", 19, color: "#1E395B")), text, progress, buttons) };
         Closing += (_, e) => e.Cancel = _busy;
     }
 }

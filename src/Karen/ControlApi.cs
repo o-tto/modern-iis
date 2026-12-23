@@ -88,6 +88,7 @@ internal static class ControlApi
         app.MapPost("/sites/{id:int}/copy", (int id, SiteCopy copy) => supervisor.CopySiteAsync(id, copy));
         app.MapPost("/sites/{id:int}/swap", (int id) => supervisor.SwapTestAsync(id));
         app.MapGet("/sites/{id:int}/check", (int id) => supervisor.CheckSiteAsync(id));
+        app.MapGet("/sites/{id:int}/answer", (int id) => supervisor.AnswerOfAsync(id));
         app.MapGet("/sites/{id:int}/security", (int id) => supervisor.CheckSecurityAsync(id));
         app.MapPost("/check", (NewSite site) => supervisor.CheckNewAsync(site));
         app.MapPost("/sites/{id:int}/firewall", (int id) => supervisor.OpenFirewallAsync(id));

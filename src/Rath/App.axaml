@@ -5,6 +5,7 @@
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Simple.xaml" />
 
     <Style Selector="Window">
+      <Setter Property="Icon" Value="/Logo/logo.ico" />
       <Setter Property="FontFamily" Value="Segoe UI, Ubuntu, Noto Sans, DejaVu Sans" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Background" Value="#F0F0F0" />

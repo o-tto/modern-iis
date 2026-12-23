@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AssemblyTitle>Modern IIS Manager</AssemblyTitle>
+    <ApplicationIcon>Logo/logo.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
@@ -13,6 +15,8 @@
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <ProjectReference Include="../Becca/Becca.csproj" />
+    <AvaloniaResource Include="Logo/logo.ico" />
+    <EmbeddedResource Include="Logo/logo.png" LogicalName="logo.png" />
     <EmbeddedResource Include="Help/*.md" LogicalName="help/%(Filename).md" />
     <!-- The server, packed by build/release.proj. -->
     <EmbeddedResource Condition="'$(Payload)' != ''" Include="$(Payload).zip" LogicalName="payload.zip" />

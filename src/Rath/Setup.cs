@@ -20,7 +20,9 @@ internal static class Setup
     private const string DesktopFile = "/usr/share/applications/modern-iis.desktop";
     private static readonly bool Windows = OperatingSystem.IsWindows();
     private static readonly string Folder = Windows ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Modern IIS") : "/opt/modern-iis";
-    private static readonly string[] Parts = ["server", "runtime", ProgramName, Uninstaller, "version.txt"];
+    private static readonly string[] Parts = ["server", "runtime", ProgramName, Uninstaller, "version.txt", Picture];
+    /// <summary>For the menu of Linux.</summary>
+    private const string Picture = "logo.png";
     private static string ProgramName => Windows ? Program + ".exe" : Program;
     /// <summary>For people who look in the folder. It only starts the program with the question.</summary>
     private static string Uninstaller => Windows ? "uninstall.cmd" : "uninstall.sh";
@@ -307,6 +309,7 @@ internal static class Setup
         File.WriteAllText(Path.Combine(folder, "version.txt"), $"{Release.Own}\n{OwnBuild}");
         File.WriteAllText(Path.Combine(folder, Uninstaller), Windows ? $"@start \"\" \"%~dp0{ProgramName}\" --uninstall\r\n"
             : $"#!/bin/sh\nexec \"$(dirname \"$(readlink -f \"$0\")\")/{ProgramName}\" --uninstall \"$@\"\n");
+        using (var picture = Logo.Open()) using (var copy = File.Create(Path.Combine(folder, Picture))) picture.CopyTo(copy);
         if (OperatingSystem.IsWindows()) return;
         // The package can be made on Windows, which does not know which files are programs.
         const UnixFileMode read = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
@@ -425,7 +428,7 @@ internal static class Setup
         var program = Path.Combine(Folder, ProgramName);
         if (!OperatingSystem.IsWindows())
         {
-            File.WriteAllText(DesktopFile, $"[Desktop Entry]\nType=Application\nName=Modern IIS Manager\nComment=Manage the websites on this computer\nExec={program}\nIcon=network-server\nCategories=Development;Network;System;\nTerminal=false\n");
+            File.WriteAllText(DesktopFile, $"[Desktop Entry]\nType=Application\nName=Modern IIS Manager\nComment=Manage the websites on this computer\nExec={program}\nIcon={Path.Combine(Folder, Picture)}\nCategories=Development;Network;System;\nTerminal=false\n");
             return;
         }
         var type = Type.GetTypeFromProgID("WScript.Shell")!;

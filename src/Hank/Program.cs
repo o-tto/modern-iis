@@ -3,7 +3,7 @@ namespace ModernIIS.Hank;
 /// <summary>
 /// Starts one app for Karen and makes sure it never outlives her.
 /// On Linux this process gives up its rights and then becomes the app (exec).
-/// On Windows it stays next to the app, because a clean stop needs a shared console.
+/// On Windows it stays next to the app, because a clean stop needs a shared console. There it is started under the name of the site; see ProgramNames in Karen.
 /// Usage: Hank --name N --parent PID --dir D [--uid U --gid G [--group G]] [--net-bind] [--account A] [--own-input] -- program args...
 /// The last two are for Windows: the account to use, and that standard input is for the program and not for Hank.
 /// Variables for the app arrive as HANK_ENV_X. They may come from the app's own folder, so they

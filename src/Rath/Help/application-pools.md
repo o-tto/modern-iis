@@ -65,7 +65,9 @@ How many seconds the app gets to finish its work when it is stopped or recycled.
 
 ## Worker processes {#processes}
 
-A worker process is the running app of an application pool. The list shows its **Process ID**, which is also in Task Manager, its memory now, and its **Identity**: the user that it runs as. See [Security](security#users).
+A worker process is the running app of an application pool. The list shows its **Process Name** and **Process ID**, which are also in Task Manager, its memory now, and its **Identity**: the user that it runs as. See [Security](security#users).
+
+The process has the name of the pool: the pool `Shop` runs as `ModernIIS.Shop`. See [Processes and module names](modules#sites) for the exceptions.
 
 ## Automatic recycling {#recycling}
 

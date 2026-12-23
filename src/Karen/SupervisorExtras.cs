@@ -145,6 +145,12 @@ internal sealed partial class Supervisor
         return _checker.CheckAsync(site, pool?.Describe(), pool?.Port ?? 0, _proxy.FailedPorts, [.. _store.Current.Certificates.Select(_certificates.Describe)], ProblemOf(site), pool?.Errors.List().FirstOrDefault()?.Text);
     }
 
+    public Task<SiteAnswer> AnswerOfAsync(int id)
+    {
+        var site = FindSite(id);
+        return SiteChecker.AskAsync(site.Type == SiteType.Proxy ? site.ForwardTo.TrimEnd('/') : $"http://127.0.0.1:{PoolFor(id)?.Port ?? 0}", site);
+    }
+
     public Task<CheckItem[]> CheckSecurityAsync(int id)
     {
         var site = FindSite(id);

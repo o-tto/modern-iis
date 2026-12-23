@@ -55,6 +55,14 @@ Leave it off for ordinary HTML pages, because visitors then never see that an ad
 
 Sends everybody who uses an http address to the same page on https. The website needs an https [binding](bindings) first. Without one, you cannot turn this option on.
 
+## Status {#status}
+
+The top of the page shows what the website does now. After you choose **Start**, you can follow it there: first **Starting**, with the last messages of the app, and then **Started** or **Failed**.
+
+- **The process** has the [name](modules#sites) and number that you also see in Task Manager, and shows how long it runs and how much memory it uses.
+- **The start page** is asked once for each new process. You see the title of the page, the status and how long it took. Status 200 is good. This does not count as a visitor, but the app may write it in its own log.
+- **The black box** appears while the app starts, or when it failed. It shows the last lines of [Console Output](monitoring#output).
+
 ## Start, stop and restart {#start}
 
 - **Start Website immediately:** turn this off when you want to finish the settings first. You start the website later with **Start** in the Actions pane.

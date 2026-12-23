@@ -1,3 +1,5 @@
+<img src="src/Rath/Logo/logo.svg" width="96" alt="The logo of Modern IIS">
+
 # Modern IIS
 
 The IIS you remember, for modern .NET apps, on Windows and Linux. Put your published app in a folder, add a website, and it runs.
@@ -148,6 +150,10 @@ Other reverse proxies work too, if they pass on the `Host` header and set `X-For
 | **Atticus** | Performs the same show every night: serves static sites. |
 | **Ashby** | The producer: turns a repository into a running site. |
 | **Rath** | The manager window: you run the show from here. |
+
+The process of a site carries the name of its application pool, such as `ModernIIS.Shop`; see `ProgramNames.cs`. The help explains all names under **Processes and module names**.
+
+The logo is `src/Rath/Logo/logo.svg`; `logo.ico` and `logo.png` are made from it.
 
 When Hank crashes, only his site is affected. When Runkle crashes, the apps keep running. When Karen dies, nothing is left behind, and she starts cleanly again. `tests/ModernIIS.Tests/IsolationTests.cs` kills each of them to prove it.
 

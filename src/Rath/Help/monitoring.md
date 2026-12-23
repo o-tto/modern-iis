@@ -13,12 +13,13 @@ Connections that stay open on purpose, such as WebSockets, do not count in the r
 
 Shows what the server did: websites that started, stopped or crashed, certificates that were renewed, and builds. Double-click an event to read all of it. The page of a website only shows the events of that website.
 
-The **Source** says which part it is about:
+The **Source** says which part it is about. [Processes and module names](modules) tells more about them.
 
 - **Hank:** the process of a website. Its application pool is in brackets.
 - **Runkle:** the proxy, which receives all visitors.
 - **Abby:** certificates.
 - **Ashby:** builds from a repository.
+- **Becca:** a change of the settings.
 - **Karen:** the server itself.
 - **Task:** a [scheduled task](tasks).
 

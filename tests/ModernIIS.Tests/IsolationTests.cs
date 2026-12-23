@@ -137,6 +137,33 @@ public sealed class SiteTests
         }
     }
 
+    /// <summary>So that everybody can see in Task Manager or top which process belongs to which site.</summary>
+    [Fact]
+    public async Task Every_process_has_the_name_of_its_site()
+    {
+        await using var server = await TestServer.StartAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(server.Data, "page")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "index.html"), "<html><title>My &amp;\n page</title>hello");
+        await server.AddSiteAsync("Shop");
+        await server.AddSiteAsync("Mé 2");
+        var page = await server.AddSiteAsync("Page", path: folder);
+        foreach (var name in new[] { "Shop", "Mé 2", "Page" })
+        {
+            var pool = await server.PoolAsync(name);
+            using var process = Process.GetProcessById(pool.Pid!.Value);
+            Assert.Equal("ModernIIS." + name, process.ProcessName);
+            Assert.Equal(process.ProcessName, pool.ProcessName);
+        }
+        var answer = await server.Control.GetAnswerAsync(page.Id);
+        Assert.Equal((CheckLevel.Good, "My & page"), (answer.Level, answer.Title));
+
+        // The same name for another app, while the old process still runs.
+        var site = (await server.Control.GetStateAsync()).Sites.Single(s => s.Config.Id == page.Id).Config;
+        await server.Control.UpdateSiteAsync(site with { Type = SiteType.App, PhysicalPath = TestServer.SampleApp });
+        await server.UntilAsync(async () => (await server.GetAsync(page.Port, "/")).StartsWith("Hello from process"));
+        Assert.Equal("ModernIIS.Page", (await server.PoolAsync("Page")).ProcessName);
+    }
+
     [Fact]
     public async Task Sites_share_a_port_by_host_name_and_stop_separately()
     {

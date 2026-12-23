@@ -48,33 +48,44 @@ internal sealed class ChildProcess
     public static string Sibling(string name) => Path.Combine(AppContext.BaseDirectory, "ModernIIS." + name + (OperatingSystem.IsWindows() ? ".exe" : ""));
     public static string OwnRuntime => Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
 
-    public static ChildProcess StartApp(string name, string directory, AppCommand command, IReadOnlyDictionary<string, string> environment, Account? account) =>
-        new(Launcher.Start(ThroughHank($"Hank ({name})", directory, command.Program, command.Arguments, environment, account, netBind: false)), viaHank: true);
+    /// <summary>The process of a site, which carries the name of its application pool.</summary>
+    public static ChildProcess StartSite(string pool, string directory, AppCommand command, IReadOnlyDictionary<string, string> environment, Account? account)
+    {
+        var (host, named) = (ProgramNames.Host(pool), ProgramNames.Name(command, pool));
+        try { return Start(named, host); }
+        catch (System.ComponentModel.Win32Exception) when (host != Sibling("Hank")) { ProgramNames.GiveUp(); return Start(command, Sibling("Hank")); }
+
+        ChildProcess Start(AppCommand app, string hank) => new(Launcher.Start(ThroughHank(app.Title ?? ProgramNames.For(pool), directory, app.Program, app.Arguments, environment, account, netBind: false, hank: hank)), viaHank: true);
+    }
+
+    /// <summary>Another program that helps a site, under its own name.</summary>
+    public static ChildProcess StartApp(string directory, AppCommand command, IReadOnlyDictionary<string, string> environment, Account? account) =>
+        new(Launcher.Start(ThroughHank(command.Program, directory, command.Program, command.Arguments, environment, account, netBind: false)), viaHank: true);
 
     /// <summary>One of our own programs that does a single job and stops.</summary>
     public static ChildProcess StartTask(string program, string directory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, Account? account) =>
-        new(Launcher.Start(ThroughHank(program, directory, Sibling(program), arguments, environment, account, netBind: false)), viaHank: true);
+        new(Launcher.Start(ThroughHank("ModernIIS." + program, directory, Sibling(program), arguments, environment, account, netBind: false)), viaHank: true);
 
     public static ChildProcess StartProxy(Account? account)
     {
         var environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = OwnRuntime, ["DOTNET_EnableDiagnostics"] = "0" };
-        if (!OperatingSystem.IsWindows()) return new(Launcher.Start(ThroughHank("Runkle", "/", Sibling("Runkle"), [], environment, account, netBind: account is not null)), viaHank: true);
+        if (!OperatingSystem.IsWindows()) return new(Launcher.Start(ThroughHank("ModernIIS.Runkle", "/", Sibling("Runkle"), [], environment, account, netBind: account is not null)), viaHank: true);
         // Hank only switches the account here: the proxy keeps talking to Karen itself.
-        if (account is not null) return new(Launcher.Start(ThroughHank("Runkle", AppContext.BaseDirectory, Sibling("Runkle"), [], environment, account, netBind: false, ownInput: true)), viaHank: false);
+        if (account is not null) return new(Launcher.Start(ThroughHank("ModernIIS.Runkle", AppContext.BaseDirectory, Sibling("Runkle"), [], environment, account, netBind: false, ownInput: true)), viaHank: false);
         var start = Redirected(new ProcessStartInfo(Sibling("Runkle")));
         foreach (var (key, value) in environment) start.Environment[key] = value;
         return new(Launcher.Start(start), viaHank: false);
     }
 
     private static ProcessStartInfo ThroughHank(string name, string directory, string program, IEnumerable<string> arguments,
-        IReadOnlyDictionary<string, string> environment, Account? account, bool netBind, bool ownInput = false)
+        IReadOnlyDictionary<string, string> environment, Account? account, bool netBind, bool ownInput = false, string? hank = null)
     {
         List<string> options = ["--name", name, "--parent", Environment.ProcessId.ToString(), "--dir", directory];
         if (account is not null && OperatingSystem.IsWindows()) options.AddRange(["--account", account.Title]);
         else if (account is not null) options.AddRange(["--uid", account.Uid.ToString(), "--gid", account.Gid.ToString(), .. account.Shared is { } shared ? new[] { "--group", shared.ToString() } : []]);
         if (netBind) options.Add("--net-bind");
         if (ownInput) options.Add("--own-input");
-        var start = Redirected(new ProcessStartInfo(Sibling("Hank"), [.. options, "--", program, .. arguments]));
+        var start = Redirected(new ProcessStartInfo(hank ?? Sibling("Hank"), [.. options, "--", program, .. arguments]));
         if (!OperatingSystem.IsWindows()) start.Environment.Clear();
         start.Environment["DOTNET_ROOT"] = OwnRuntime;
         start.Environment["HANK_ACCOUNT"] = account?.Name ?? Environment.UserName;
@@ -148,10 +159,13 @@ internal sealed class ChildProcess
         try { _process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
     }
 
-    public long MemoryBytes()
+    public long MemoryBytes() => Look().Memory;
+
+    /// <summary>The name is the one that Task Manager and similar programs show.</summary>
+    public (string Name, long Memory) Look()
     {
-        try { using var process = Process.GetProcessById(Pid); return process.WorkingSet64; }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return 0; }
+        try { using var process = Process.GetProcessById(Pid); return (process.ProcessName, process.WorkingSet64); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return ("", 0); }
     }
 
     [DllImport("libc")] private static extern int kill(int pid, int signal);

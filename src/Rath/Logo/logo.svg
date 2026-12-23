@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A globe that runs. logo.ico and logo.png are made from this file; the smallest sizes leave out the thin lines. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4C9BE8"/><stop offset="1" stop-color="#164A86"/></linearGradient>
+    <linearGradient id="run" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7BD35A"/><stop offset="1" stop-color="#2E8B2E"/></linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#tile)"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3.4">
+    <circle cx="28.5" cy="28.5" r="18.5"/>
+    <ellipse cx="28.5" cy="28.5" rx="8" ry="18.5"/>
+    <path id="lines" d="M10 28.5H47M12.8 19.2H44.2M12.8 37.8H44.2" stroke-width="2.8"/>
+  </g>
+  <circle cx="46.5" cy="46.5" r="14" fill="url(#run)" stroke="#FFFFFF" stroke-width="3"/>
+  <path d="M42.4 39.6V53.4L54 46.5Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

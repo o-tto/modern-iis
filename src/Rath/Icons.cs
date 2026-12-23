@@ -4,6 +4,13 @@ using Avalonia.Media;
 
 namespace ModernIIS.Rath;
 
+/// <summary>The logo of the program. It is made from Logo/logo.svg.</summary>
+internal static class Logo
+{
+    public static Stream Open() => typeof(Logo).Assembly.GetManifestResourceStream("logo.png")!;
+    public static Image Get(double size) { using var picture = Open(); return new() { Source = new Avalonia.Media.Imaging.Bitmap(picture), Width = size, Height = size }; }
+}
+
 /// <summary>Hand-drawn icons in the spirit of the original, on a 32 by 32 canvas.</summary>
 internal static class Icons
 {

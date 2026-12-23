@@ -8,6 +8,8 @@ The server runs your websites in the background. When it is installed, it starts
 - **Running until you sign out:** the server was started without installing it. The websites stop when you sign out.
 - **Not running:** choose **Start**.
 
+The server consists of a few programs with names such as Karen and Runkle. See [Processes and module names](modules).
+
 ## Update {#update}
 
 The manager looks once a day for a new version. When there is one, **Update** appears here. You can also download the new file and open it. The daily look can be turned off in the **Help** menu.

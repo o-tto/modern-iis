@@ -216,7 +216,7 @@ internal sealed partial class Sharing(EventLog events, Accounts accounts, Action
             "-R", $"80:127.0.0.1:{share.Port}", "nokey@localhost.run"], new Dictionary<string, string>(), "");
         var environment = new Dictionary<string, string>();
         if (OperatingSystem.IsWindows() && accounts.Build is null) foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables()) environment[(string)e.Key] = (string?)e.Value ?? "";
-        share.Process = ChildProcess.StartApp("share", OperatingSystem.IsWindows() ? AppContext.BaseDirectory : "/", command, environment, accounts.Build);
+        share.Process = ChildProcess.StartApp(OperatingSystem.IsWindows() ? AppContext.BaseDirectory : "/", command, environment, accounts.Build);
         var reading = share.Process.Capture((_, line) =>
         {
             if (line.Trim() != "") share.Last = line.Trim();

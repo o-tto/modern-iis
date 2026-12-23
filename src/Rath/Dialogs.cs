@@ -66,17 +66,17 @@ internal abstract class Dialog : Window
 
 internal sealed class MessageDialog : Dialog
 {
-    private MessageDialog(string title, string message, bool question) : base(title, 440, question, question ? "Yes" : "OK")
+    private MessageDialog(string title, string message, bool question, Control? picture = null) : base(title, 440, question, question ? "Yes" : "OK")
     {
         if (question && Buttons.Children[1] is Button no) no.Content = "No";
-        var icon = Icons.Get("events", 32);
+        var icon = picture ?? Icons.Get("events", 32);
         icon.VerticalAlignment = VerticalAlignment.Top;
         var text = Ui.Text(message);
-        text.Width = 360;
+        text.Width = picture is null ? 360 : 330;
         SetBody(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { icon, text } });
     }
 
-    public static Task ShowAsync(Window owner, string title, string message) => new MessageDialog(title, message, false).ShowDialog<bool?>(owner);
+    public static Task ShowAsync(Window owner, string title, string message, Control? picture = null) => new MessageDialog(title, message, false, picture).ShowDialog<bool?>(owner);
     public static async Task<bool> AskAsync(Window owner, string title, string message) => await new MessageDialog(title, message, true).ShowDialog<bool?>(owner) == true;
 }
 
