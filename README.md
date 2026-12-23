@@ -154,36 +154,34 @@ Add a binding of type **https** and have a certificate made for the host name.
 ## How it works
 
 ```mermaid
-flowchart TB
+flowchart LR
     visitors(["Visitors"])
-    manager["<b>Manager</b> · Rath<br/>desktop application"]
-    remote["<b>Modern IIS</b><br/>on other Linux servers"]
-
-    subgraph server["Modern IIS server"]
-        proxy["<b>Proxy</b> · Runkle<br/>HTTPS, routing, sign-in, limits"]
-        supervisor["<b>Supervisor</b> · Karen<br/>processes, configuration, certificates"]
-        builder["<b>Builder</b> · Ashby<br/>runs during a deployment"]
-
-        subgraph pools["Application pools: one process and one user per website"]
-            dotnet[".NET, Node.js or<br/>Python application"]
-            static["Static website<br/>served by Atticus"]
-        end
-    end
-
-    upstream["Other web servers"]
+    manager["<b>Manager</b><br/>Rath"]
     github[("GitHub")]
 
-    visitors -->|"HTTP / HTTPS"| proxy
-    proxy --> dotnet
-    proxy --> static
-    proxy -->|"reverse proxy"| upstream
-    manager -->|"local socket"| supervisor
-    manager -->|"SSH"| remote
-    supervisor -.->|"starts and watches"| proxy
-    supervisor -.->|"starts and watches"| pools
-    supervisor -.->|"starts"| builder
+    subgraph server["Modern IIS"]
+        proxy["<b>Proxy</b><br/>Runkle"]
+        supervisor["<b>Supervisor</b><br/>Karen"]
+        builder["<b>Builder</b><br/>Ashby"]
+    end
+
+    apps["<b>Applications</b><br/>.NET, Node.js, Python"]
+    static["<b>Static websites</b><br/>Atticus"]
+    upstream["<b>Other web servers</b>"]
+
+    visitors -->|"HTTP(S)"| proxy
+    manager -->|"local socket<br/>or SSH"| supervisor
     github -->|"source code"| builder
+    proxy --> upstream
+    proxy --> apps
+    proxy --> static
+    supervisor -.->|"starts and watches"| apps
+    supervisor -.-> static
+    supervisor -.-> proxy
+    supervisor -.-> builder
 ```
+
+Solid lines are traffic; dotted lines show what the supervisor starts and watches. Every application and static website has its own process and its own user.
 
 A request arrives at the proxy, which handles HTTPS and the rules of the website, and passes it on to the process of that website. The supervisor starts every process, watches it, and starts it again when it stops. The manager is only a window on the supervisor: closing it does not affect the websites.
 
