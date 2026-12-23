@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.Net;
 using System.Net.Security;
+using System.Reflection;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -24,10 +26,33 @@ public sealed class Certificates(Router router)
             {
                 var all = X509CertificateLoader.LoadPkcs12Collection(Convert.FromBase64String(pfx), null);
                 var leaf = all.First(c => c.HasPrivateKey);
-                _loaded[name] = (pfx, SslStreamCertificateContext.Create(leaf, [.. all.Where(c => c != leaf)], offline: true));
+                _loaded[name] = (pfx, WithWholeChain(leaf, [.. all.Where(c => c != leaf)]));
             }
             catch (Exception e) when (e is CryptographicException or FormatException or InvalidOperationException) { Console.Error.WriteLine($"Certificate '{name}' cannot be used: {e.Message}"); }
         }
+    }
+
+    /// <summary>
+    /// .NET leaves out what this computer does not need itself. When it knows a new root, it drops the certificate that connects that root
+    /// to an older one, and then older phones and programs do not trust the website. So visitors get everything that the issuer supplied.
+    /// </summary>
+    internal static SslStreamCertificateContext WithWholeChain(X509Certificate2 leaf, X509Certificate2Collection others)
+    {
+        var standard = SslStreamCertificateContext.Create(leaf, others, offline: true);
+        if (OperatingSystem.IsWindows()) return standard; // there Windows itself decides what is sent
+        var chain = new List<X509Certificate2>();
+        for (var last = leaf; ; chain.Add(last))
+        {
+            // A root is never sent: visitors have it, or do not trust it.
+            var next = others.FirstOrDefault(c => c.SubjectName.RawData.AsSpan().SequenceEqual(last.IssuerName.RawData) && !c.SubjectName.RawData.AsSpan().SequenceEqual(c.IssuerName.RawData) && !chain.Contains(c));
+            if (next is null) break;
+            last = next;
+        }
+        if (chain.Count <= standard.IntermediateCertificates.Count) return standard;
+        // There is no public way to say this. HttpsTests notices when a new version of .NET changes it.
+        var create = typeof(SslStreamCertificateContext).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
+            .FirstOrDefault(c => c.GetParameters() is [var target, var intermediates, ..] && target.ParameterType == typeof(X509Certificate2) && intermediates.ParameterType == typeof(ReadOnlyCollection<X509Certificate2>));
+        return create is null ? standard : (SslStreamCertificateContext)create.Invoke([leaf, chain.AsReadOnly(), .. new object?[create.GetParameters().Length - 2]]);
     }
 
     public TlsHandshakeCallbackOptions Handshake => new()

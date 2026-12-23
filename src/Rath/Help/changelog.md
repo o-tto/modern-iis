@@ -2,6 +2,10 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.5.1 {#v0-5-1}
+
+- On Linux, visitors now get every certificate that the issuer supplied. Without the last one, older phones and programs did not trust some websites with a Let's Encrypt certificate.
+
 ## Version 0.5.0 {#v0-5-0}
 
 - [Connections](connections): manage Modern IIS on other Linux servers from one window, over SSH. The manager can also install and update it there.

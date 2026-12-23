@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using ModernIIS.Abby;
 
@@ -37,6 +38,47 @@ public sealed class HttpsTests
         },
     })
     { DefaultRequestVersion = HttpVersion.Version20, DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower, Timeout = TimeSpan.FromSeconds(30) };
+
+    /// <summary>Let's Encrypt connects its new root to an older one. The server knows the new root, and the visitor only the old one.</summary>
+    [Fact]
+    public async Task Visitors_get_the_whole_chain_also_what_the_server_does_not_need()
+    {
+        using ECDsa oldKey = ECDsa.Create(ECCurve.NamedCurves.nistP256), newKey = ECDsa.Create(ECCurve.NamedCurves.nistP256), issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256), siteKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        DateTimeOffset from = DateTimeOffset.Now.AddDays(-1), until = DateTimeOffset.Now.AddDays(30);
+        CertificateRequest Request(string name, ECDsa key, bool authority)
+        {
+            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(authority, false, 0, true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            return request;
+        }
+        using var oldRoot = Request("Old root", oldKey, true).CreateSelfSigned(from, until);
+        using var newRoot = Request("New root", newKey, true).CreateSelfSigned(from, until);
+        using var bridge = Request("New root", newKey, true).Create(oldRoot, from, until, [1]);
+        using var bridgeWithKey = bridge.CopyWithPrivateKey(newKey);
+        using var issuer = Request("Issuer", issuerKey, true).Create(bridgeWithKey, from, until, [2]);
+        using var issuerWithKey = issuer.CopyWithPrivateKey(issuerKey);
+        var request = Request("chain.test", siteKey, false);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName("chain.test");
+        request.CertificateExtensions.Add(names.Build());
+        using var leaf = request.Create(issuerWithKey, from, until, [3]);
+
+        var folder = Directory.CreateTempSubdirectory("roots-").FullName;
+        try
+        {
+            var known = Path.Combine(folder, "roots.pem");
+            File.WriteAllText(known, newRoot.ExportCertificatePem());
+            await using var server = await TestServer.StartAsync(new Dictionary<string, string> { ["SSL_CERT_FILE"] = known });
+            var file = string.Join('\n', leaf.ExportCertificatePem(), issuer.ExportCertificatePem(), bridge.ExportCertificatePem(), siteKey.ExportPkcs8PrivateKeyPem());
+            var certificate = await server.Control.ImportCertificateAsync(new(System.Text.Encoding.ASCII.GetBytes(file), ""));
+            var port = TestServer.FreePort();
+            await server.Control.AddSiteAsync(new("Chain", "", new() { Protocol = "https", Port = port, Host = "chain.test", Certificate = certificate }, true, SiteType.Proxy, ForwardTo: "http://127.0.0.1:1"));
+            using var client = ClientTrusting(oldRoot.ExportCertificatePem());
+            Assert.Equal(HttpStatusCode.BadGateway, (await client.GetAsync($"https://chain.test:{port}/")).StatusCode);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
 
     [Fact]
     public async Task Local_certificates_work_per_host_name_and_can_be_renewed()
