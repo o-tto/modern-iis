@@ -69,6 +69,8 @@ internal sealed class ChildProcess
     public static ChildProcess StartProxy(Account? account)
     {
         var environment = new Dictionary<string, string> { ["DOTNET_ROOT"] = OwnRuntime, ["DOTNET_EnableDiagnostics"] = "0" };
+        // Which issuers this computer trusts, when somebody has changed that.
+        foreach (var name in new[] { "SSL_CERT_FILE", "SSL_CERT_DIR" }) if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value) environment[name] = value;
         if (!OperatingSystem.IsWindows()) return new(Launcher.Start(ThroughHank("ModernIIS.Runkle", "/", Sibling("Runkle"), [], environment, account, netBind: account is not null)), viaHank: true);
         // Hank only switches the account here: the proxy keeps talking to Karen itself.
         if (account is not null) return new(Launcher.Start(ThroughHank("ModernIIS.Runkle", AppContext.BaseDirectory, Sibling("Runkle"), [], environment, account, netBind: false, ownInput: true)), viaHank: false);
