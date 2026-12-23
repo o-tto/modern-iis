@@ -58,6 +58,7 @@ internal abstract class Dialog : Window
     {
         _ok.IsEnabled = false;
         try { await SaveAsync(); Close(true); }
+        catch (OperationCanceledException) { } // the user wants to change something first
         catch (Exception e) when (e is ControlException or ConfigException) { await MessageDialog.ShowAsync(this, Title!, e.Message); }
         finally { _ok.IsEnabled = true; }
     }
@@ -261,6 +262,7 @@ internal sealed class PathField : Grid
 internal sealed class RepositoryFields : StackPanel
 {
     private readonly TextBox _repository, _branch, _project;
+    private readonly CheckBox _automatic;
     private readonly DeploymentConfig _start;
 
     public RepositoryFields(DeploymentConfig start)
@@ -269,13 +271,15 @@ internal sealed class RepositoryFields : StackPanel
         _repository = new() { Text = start.Repository, PlaceholderText = "owner/name" };
         _branch = new() { Text = start.Branch, PlaceholderText = "default branch", Width = 170 };
         _project = new() { Text = start.Project, PlaceholderText = "found automatically", Width = 230 };
+        _automatic = new() { Content = "Update automatically", IsChecked = start.AutoUpdate };
         Spacing = 6;
         Children.Add(Ui.Field("Repository:", _repository, "github#repository", "The owner and name on GitHub, such as contoso/shop. For another Git server, enter the full https address."));
         Children.Add(Ui.Column(3, Ui.Row(Ui.Field("Branch:", _branch, "github#branch"), Ui.Field("Project file or folder:", _project, "github#project")),
             Ui.Note("Leave both empty in most cases. Enter a project only when the repository holds more than one website.")));
+        Children.Add(Ui.Option(_automatic, "github#automatic", "Looks every 5 minutes for a new version in this branch, and installs it."));
     }
 
-    public DeploymentConfig Value => _start with { Repository = _repository.Text?.Trim() ?? "", Branch = _branch.Text?.Trim() ?? "", Project = _project.Text?.Trim() ?? "" };
+    public DeploymentConfig Value => _start with { Repository = _repository.Text?.Trim() ?? "", Branch = _branch.Text?.Trim() ?? "", Project = _project.Text?.Trim() ?? "", AutoUpdate = _automatic.IsChecked == true };
 }
 
 /// <summary>The other server of a site that only forwards.</summary>
@@ -327,7 +331,7 @@ internal sealed class DeploymentSettingsDialog : Dialog
     public DeploymentSettingsDialog(ControlClient control, SiteConfig site) : base("Deployment Settings", 460, help: "github")
     {
         (_control, _site) = (control, site);
-        SetBody(Ui.Column(10, _fields = new(site.Deployment!), Ui.Text("Changes are used the next time you choose Update from Repository.")));
+        SetBody(Ui.Column(10, _fields = new(site.Deployment!), Ui.Text("A change of branch or project is used at the next update.")));
     }
 
     protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { Deployment = _fields.Value });
@@ -382,28 +386,31 @@ internal sealed class AddWebsiteDialog : Dialog
     private readonly ServerState _state;
     private readonly TextBox _name = new() { Width = 220 };
     private readonly TextBox _pool = new() { Width = 220, IsEnabled = false };
-    private readonly PathField _path = new("");
+    private readonly PathField _path;
     private readonly BindingFields _binding;
-    private readonly ComboBox _type = new() { ItemsSource = new[] { "Detect automatically", ".NET app", "Static files" }, SelectedIndex = 0, Width = 220 };
+    private readonly ComboBox _type = new() { ItemsSource = new[] { "Detect automatically", ".NET app", "Static files", "Node.js app", "Python app" }, SelectedIndex = 0, Width = 220 };
     private readonly CheckBox _start = new() { Content = "Start Website immediately", IsChecked = true };
 
     public SaveResult? Result { get; private set; }
 
-    public AddWebsiteDialog(ControlClient control, ServerState state) : base("Add Website", 500, help: "websites")
+    /// <param name="folder">A folder that was dropped on the window.</param>
+    public AddWebsiteDialog(ControlClient control, ServerState state, string folder = "") : base("Add Website", 500, help: "websites")
     {
         (_control, _state) = (control, state);
         _binding = new(control, state, new BindingConfig());
         _name.TextChanged += (_, _) => _pool.Text = _name.Text;
-        var folder = Ui.Column(8,
+        _path = new(folder);
+        if (folder != "") _name.Text = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+        var content = Ui.Column(8,
             Ui.Field("Physical path:", _path, "websites#path", "The folder that holds the finished website: the result of dotnet publish or npm run build, or the folder with index.html."),
             Ui.Field("Content type:", _type, "websites#type", "Whether the server starts an app or only sends files. Detect automatically is nearly always right."));
         var pool = Ui.Field("Application pool:", _pool, "websites#pool");
-        void Update() => (folder.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
+        void Update() => (content.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
         _source.SelectionChanged += (_, _) => Update();
         Update();
         SetBody(Ui.Column(12,
             Ui.Column(3, Ui.Row(Ui.Field("Site name:", _name, "websites#name"), pool), Ui.Note("The name in this manager. Visitors do not see it.")),
-            Group("Content", Ui.Column(8, Ui.Field("Where the website comes from:", _source, "websites#content"), folder, _repository, _forward)),
+            Group("Content", Ui.Column(8, Ui.Field("Where the website comes from:", _source, "websites#content"), content, _repository, _forward)),
             Group("Binding", _binding),
             Ui.Option(_start, "websites#start", "Turn this off when you want to finish the settings first.")));
         Opened += (_, _) => _name.Focus();
@@ -423,12 +430,16 @@ internal sealed class AddWebsiteDialog : Dialog
         if (_source.SelectedIndex == 2 && _forward.Target == "") throw new ConfigException("Enter the address of the other server, such as http://10.8.0.2:8080.");
         if (_source.SelectedIndex == 0) await _path.OfferAccessAsync(_control, PoolConfig.NameFor(name, _state.Pools.Select(p => p.Config.Name)));
         var binding = await _binding.ReadAsync();
-        Result = await _control.AddSiteAsync(_source.SelectedIndex switch
+        NewSite site = _source.SelectedIndex switch
         {
             1 => new(name, "", binding, start, Deployment: _repository.Value),
             2 => new(name, "", binding, start, SiteType.Proxy, ForwardTo: _forward.Target, ForwardAuthority: _forward.Authority),
-            _ => new(name, _path.Value, binding, start, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, _ => null }),
-        });
+            _ => new(name, _path.Value, binding, start, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, 3 => SiteType.Node, 4 => SiteType.Python, _ => (SiteType?)null }),
+        };
+        // A wrong name or a double binding is refused anyway; this is about what only shows when the site is visited.
+        var found = (await _control.CheckNewAsync(site)).Where(i => i.Level != CheckLevel.Good).ToList();
+        if (found.Count > 0 && !await MessageDialog.AskAsync(this, Title!, string.Join("\n\n", found.Select(i => $"{i.Title}: {i.Text}")) + "\n\nAdd the website anyway?")) throw new OperationCanceledException();
+        Result = await _control.AddSiteAsync(site);
     }
 }
 
@@ -441,6 +452,7 @@ internal sealed class BasicSettingsDialog : Dialog
     private readonly ComboBox _type;
     private readonly CheckBox _singlePage, _redirect;
     private readonly ForwardFields? _forward;
+    private static readonly SiteType[] Types = [SiteType.App, SiteType.Static, SiteType.Node, SiteType.Python];
 
     public SaveResult? Result { get; private set; }
 
@@ -449,7 +461,7 @@ internal sealed class BasicSettingsDialog : Dialog
         (_control, _site) = (control, site);
         _name = new() { Text = site.Name };
         _path = new(site.PhysicalPath);
-        _type = new() { ItemsSource = new[] { ".NET app", "Static files" }, SelectedIndex = (int)site.Type, Width = 220 };
+        _type = new() { ItemsSource = new[] { ".NET app", "Static files", "Node.js app", "Python app" }, SelectedIndex = Math.Max(0, Array.IndexOf(Types, site.Type)), Width = 220 };
         _singlePage = new() { Content = "Single-page app", IsChecked = site.SinglePageApp };
         _redirect = new() { Content = "Redirect http visitors to https", IsChecked = site.RedirectToHttps, IsEnabled = site.RedirectToHttps || site.Bindings.Any(b => b.Protocol == "https") };
         var name = Ui.Field("Site name:", _name, "websites#name", "The name in this manager. Visitors do not see it.");
@@ -482,7 +494,7 @@ internal sealed class BasicSettingsDialog : Dialog
         ? _site with { Name = _name.Text?.Trim() ?? "", ForwardTo = _forward.Target, ForwardAuthority = _forward.Authority, RedirectToHttps = _redirect.IsChecked == true }
         : _site with
     {
-        Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value, Type = (SiteType)_type.SelectedIndex, SinglePageApp = _type.SelectedIndex == 1 && _singlePage.IsChecked == true, RedirectToHttps = _redirect.IsChecked == true,
+        Name = _name.Text?.Trim() ?? "", PhysicalPath = _path.Value, Type = _site.Deployment is null ? Types[_type.SelectedIndex] : _site.Type, SinglePageApp = _type.SelectedIndex == 1 && _singlePage.IsChecked == true, RedirectToHttps = _redirect.IsChecked == true,
     };
 }
 
@@ -571,25 +583,35 @@ internal sealed class PoolSettingsDialog : Dialog
 {
     private readonly ControlClient _control;
     private readonly PoolConfig _pool;
-    private readonly TextBox _variables, _failures, _minutes, _startup, _shutdown;
+    private const string Hidden = "••••••";
+    private readonly TextBox _variables, _failures, _minutes, _startup, _shutdown, _hidden, _command, _user;
 
-    public PoolSettingsDialog(ControlClient control, PoolConfig pool) : base("Advanced Settings - " + pool.Name, 520, help: "application-pools")
+    /// <param name="type">Null for a pool whose site is not known.</param>
+    /// <param name="built">A site from a repository always has its own user.</param>
+    public PoolSettingsDialog(ControlClient control, PoolConfig pool, SiteType? type = null, bool built = false) : base("Advanced Settings - " + pool.Name, 520, help: "application-pools")
     {
         (_control, _pool) = (control, pool);
-        _variables = new() { Text = string.Join('\n', pool.Environment.Select(e => $"{e.Key}={e.Value}")), AcceptsReturn = true, Height = 130, FontFamily = Ui.Fixed };
+        _variables = new() { Text = string.Join('\n', pool.Environment.Select(e => $"{e.Key}={(pool.SecretVariables.Contains(e.Key, StringComparer.OrdinalIgnoreCase) ? Hidden : e.Value)}")), AcceptsReturn = true, Height = 110, FontFamily = Ui.Fixed };
         _failures = Number(pool.RapidFailMaxFailures);
         _minutes = Number(pool.RapidFailMinutes);
         _startup = Number(pool.StartupTimeLimitSeconds);
         _shutdown = Number(pool.ShutdownTimeLimitSeconds);
-        SetBody(Ui.Column(12,
+        _hidden = new() { Text = string.Join(", ", pool.SecretVariables), PlaceholderText = "API_KEY, SMTP_PASSWORD" };
+        _command = new() { Text = pool.StartCommand, PlaceholderText = type == SiteType.Python ? "-m uvicorn main:app --port {port}" : "server.js", FontFamily = Ui.Fixed };
+        _user = new() { Text = pool.RunAs, PlaceholderText = "its own user", Width = 220, IsEnabled = !built };
+        var command = Ui.Field("Start command (optional):", _command, "application-pools#command", "What Node.js or Python has to start. Leave it empty to find it. The app must listen on the port in {port}, or in the variable PORT.");
+        command.IsVisible = type is SiteType.Node or SiteType.Python;
+        SetBody(Ui.Column(12, command,
             Ui.Field("Environment variables, one NAME=value per line:", _variables, "application-pools#variables", "Settings that the app reads when it starts, such as ASPNETCORE_ENVIRONMENT=Development. The app is recycled when you change them."),
+            Ui.Field("Hide the values of:", _hidden, "application-pools#hidden", "Names of variables with a password or key, separated by commas. This window then shows dots instead of the value."),
             Limit("Rapid-fail protection: maximum failures", _failures, "application-pools#rapid-fail", "An app that crashes this often is not started again, until you do that yourself."),
             Limit("Rapid-fail protection: failure interval (minutes)", _minutes, "application-pools#rapid-fail", "The time in which the failures are counted."),
             Limit("Startup time limit (seconds)", _startup, "application-pools#startup", "How long the app may take to become ready. After that, it counts as failed."),
-            Limit("Shutdown time limit (seconds)", _shutdown, "application-pools#shutdown", "How long the app may take to finish its work when it stops. After that, it is ended.")));
+            Limit("Shutdown time limit (seconds)", _shutdown, "application-pools#shutdown", "How long the app may take to finish its work when it stops. After that, it is ended."),
+            Ui.Field("Run as another user (optional):", _user, "application-pools#user", built ? "A website from a repository always runs as its own user." : OperatingSystem.IsWindows() ? "Keep this empty. Only NetworkService or LocalService can be used instead, for an app that needs one of these." : "Keep this empty, unless the app must use files of an existing user of this computer. Never root.")));
     }
 
-    private static Grid Limit(string label, TextBox box, string help, string note)
+    internal static Grid Limit(string label, TextBox box, string help, string note)
     {
         box.VerticalAlignment = VerticalAlignment.Top;
         return new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Children = { Ui.Column(1, Ui.Row(Ui.Text(label), Help.Icon(help)), Ui.Note(note)), box.At(0, 1) } }.WithF1(() => help);
@@ -605,12 +627,15 @@ internal sealed class PoolSettingsDialog : Dialog
         {
             var split = line.IndexOf('=');
             if (split < 1) throw new ConfigException($"'{line}' is not in the form NAME=value.");
-            if (!variables.TryAdd(line[..split].Trim(), line[(split + 1)..])) throw new ConfigException($"'{line[..split]}' is listed twice.");
+            var (name, value) = (line[..split].Trim(), line[(split + 1)..]);
+            if (value == Hidden) value = _pool.Environment.GetValueOrDefault(name) ?? throw new ConfigException($"Enter the value of {name}.");
+            if (!variables.TryAdd(name, value)) throw new ConfigException($"'{line[..split]}' is listed twice.");
         }
         await _control.UpdatePoolAsync(_pool with
         {
             Environment = variables, RapidFailMaxFailures = Parse(_failures), RapidFailMinutes = Parse(_minutes),
             StartupTimeLimitSeconds = Parse(_startup), ShutdownTimeLimitSeconds = Parse(_shutdown),
+            SecretVariables = [.. (_hidden.Text ?? "").Split((char[])[',', ' '], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct()], StartCommand = Read.Text(_command), RunAs = Read.Text(_user),
         });
     }
 }

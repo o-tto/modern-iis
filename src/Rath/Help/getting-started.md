@@ -23,3 +23,10 @@ A new website can be opened on this computer at once. For visitors from other co
 - Choose the blue question mark next to a field, page or window to read about it.
 - Press **F1** to read about the field or page you are in.
 - Something does not work? Start with [Troubleshooting](troubleshooting).
+
+## After that {#next}
+
+- Let the server [send you a message](notifications) when something is wrong.
+- Let websites from GitHub [update by themselves](github#automatic).
+- Make a [backup](backup) when everything works.
+- Is the website on the internet? Run the [security check](security#check).

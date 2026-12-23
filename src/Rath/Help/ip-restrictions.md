@@ -14,4 +14,8 @@ A computer can also have an IPv6 address, such as `2001:db8::20`. When a compute
 
 When another server forwards visitors to this one, add that server to [Trusted Proxies](trusted-proxies). Otherwise everybody seems to come from its address.
 
-This is not a replacement for a login. Everybody in an allowed network can open the website.
+This is not a replacement for a [sign-in](sign-in). Everybody in an allowed network can open the website.
+
+## Refused addresses {#blocked}
+
+These can never visit the website, also when they are in the list of allowed addresses. Use it for somebody who causes trouble. An attacker often has many addresses, so [Shut out attackers](limits#attackers) works better against those.

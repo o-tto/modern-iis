@@ -95,7 +95,9 @@ internal sealed class DynamicDns(EventLog events, Func<DynamicDnsConfig> setting
         if (_done is { } done && done.Address == address && done.Settings == config) return;
         foreach (var host in config.Hosts)
         {
-            var target = config.UpdateAddress.Replace("{host}", Uri.EscapeDataString(host)).Replace("{ip}", address).Replace("{token}", Uri.EscapeDataString(secrets[Secrets.Dns]));
+            // DuckDNS wants only its own part of the name.
+            var name = config.UpdateAddress.Contains("duckdns.org", StringComparison.OrdinalIgnoreCase) ? host.Replace(".duckdns.org", "", StringComparison.OrdinalIgnoreCase) : host;
+            var target = config.UpdateAddress.Replace("{host}", Uri.EscapeDataString(name)).Replace("{ip}", address).Replace("{token}", Uri.EscapeDataString(secrets[Secrets.Dns]));
             // The address holds the token, so it never appears in a message.
             string? problem = null;
             try

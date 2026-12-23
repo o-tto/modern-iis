@@ -1,11 +1,12 @@
 # Server Certificates
 
-A certificate proves to visitors that they are on the right website, and makes https possible. This server makes and renews its certificates itself.
+A certificate proves to visitors that they are on the right website, and makes https possible. This server makes and renews its certificates itself. You can also import one.
 
 ## Which one do I need? {#kinds}
 
 - **Let's Encrypt:** for a website on the internet with its own domain name. Free, and trusted by every browser.
 - **Local certificate:** for testing, and for websites inside your home or company network. Browsers only trust it on computers where you have allowed that.
+- **Your own:** a certificate that you bought or got from your organisation. See [Import](certificates#import).
 
 You can also make a certificate while you add an https [binding](bindings#certificate). That is the easiest way.
 
@@ -28,6 +29,12 @@ While you wait, the certificate shows "Waiting for Let's Encrypt". When it does 
 - **Port:** Let's Encrypt always visits port 80. Leave this at 80, unless your router sends its port 80 to another port of this computer. Then enter that other port.
 - **Subscriber Agreement:** the terms of Let's Encrypt, which you have to accept once.
 
+## Import a certificate {#import}
+
+Choose **Import Certificate...** and select a `.pfx` or `.p12` file, or a `.pem` file that holds the certificate and its private key. A file with only the certificate does not work, because the server needs the key too.
+
+The server cannot renew an imported certificate. Import the new one before the old one ends: when it has the same names, it takes the place of the old one, and the bindings stay.
+
 ## Trust local certificates {#trust}
 
 Browsers warn about a local certificate until they know who made it.
@@ -39,6 +46,6 @@ Only trust the certificates of a server that is yours. Whoever controls that ser
 
 ## Renewal {#renewal}
 
-Certificates are renewed by themselves when a third of their time is left. You do not have to do anything. **Renew** in the Actions pane does it now.
+Certificates that this server made are renewed by themselves when a third of their time is left. You do not have to do anything. **Renew** in the Actions pane does it now.
 
 You can remove a certificate when no binding uses it anymore.

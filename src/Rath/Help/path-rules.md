@@ -1,12 +1,18 @@
 # Path Rules
 
-A path rule sends a part of a website to another server. The rest of the website works as before. Use it to give a front end and its API one address, for example `/api` to `http://localhost:3000`. Visitors only see the website.
+A path rule lets another website or server answer a part of a website. The rest of the website works as before. Use it to give a front end and its API one address, for example `/api` to `http://localhost:3000`. Visitors only see the website.
 
 ## Path {#path}
 
 The first part of the address after the host name, such as `/api`. The rule also counts for everything below it: `/api/users` belongs to it, but `/apis` does not.
 
 When several rules fit, the longest one is used: `/api/orders` goes before `/api`.
+
+## Another website on this server {#website}
+
+You can put several apps under one address: add each app as a website first, and then choose it here. The app keeps its own process, user and settings.
+
+For visitors who come in this way, the sign-in, limits, headers and restrictions of the website with the rule count, and not those of the other one. When the other website has a binding of its own, it can still be visited there too. Give that binding the address `127.0.0.1` to keep it inside this computer.
 
 ## Server {#server}
 

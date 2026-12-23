@@ -21,7 +21,8 @@ internal static partial class Help
     /// <summary>In the order of the contents.</summary>
     private static readonly string[] Ids =
     [
-        "getting-started", "websites", "bindings", "certificates", "application-pools", "github", "reverse-proxy", "path-rules", "http-headers", "ip-restrictions",
+        "getting-started", "websites", "bindings", "certificates", "application-pools", "github", "reverse-proxy", "path-rules", "redirects", "http-headers", "sign-in", "ip-restrictions", "limits",
+        "static-files", "error-pages", "tasks", "notifications", "status-page", "dynamic-dns", "backup",
         "trusted-proxies", "monitoring", "history", "components", "security", "troubleshooting",
     ];
 
@@ -47,6 +48,18 @@ internal static partial class Help
         "rules" => ("Send a part of this website, such as /api, to another server.", "path-rules"),
         "headers" => ("Add, change or remove the HTTP headers of requests and answers.", "http-headers"),
         "restrict" => ("Specify which IP addresses may visit this website.", "ip-restrictions"),
+        "users" => ("Let only people with a password or a known account open this website.", "sign-in"),
+        "redirects" => ("Send visitors to another address, for example after a page was renamed.", "redirects"),
+        "limits" => ("Limit uploads, speed and the number of requests, and shut out attackers.", "limits"),
+        "files" => ("Choose the start page, whether folders can be viewed, and extra file types.", "static-files"),
+        "errorpages" => ("Show your own page when something goes wrong.", "error-pages"),
+        "maintenance" => ("Show a message to visitors while you work on the website.", "error-pages#maintenance"),
+        "recycling" => ("Recycle the app by itself, for example when it uses too much memory, or let it sleep when nobody visits.", "application-pools#recycling"),
+        "requests" => ("Use this feature to view the last requests as they come in. Red has failed, yellow was refused or not found, and blue took more than a second.", "monitoring#requests"),
+        "slowest" => ("Use this feature to view which pages take the most time, since the server started. The slowest page is at the top.", "monitoring#slowest"),
+        "errors" => ("Use this feature to view the errors that the app wrote. The same error is shown once, with how often it happened.", "monitoring#errors"),
+        "load" => ("Use this feature to view how much of the processor and memory this website uses.", "monitoring#load"),
+        "tasks" => ("Use this feature to do something at a fixed time, such as visiting an address or running a command.", "tasks"),
         _ => ("", "getting-started"),
     };
 

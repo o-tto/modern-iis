@@ -464,6 +464,8 @@ internal static class Setup
         if (OperatingSystem.IsWindows())
         {
             File.Delete(Shortcut);
+            // Only there when the firewall was opened, so a failure is normal.
+            Start(Path.Combine(Environment.SystemDirectory, "netsh.exe"), out _, "advfirewall", "firewall", "delete", "rule", "name=Modern IIS");
             Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(WindowsUninstall, throwOnMissingSubKey: false);
         }
         else File.Delete(DesktopFile);

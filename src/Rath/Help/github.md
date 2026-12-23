@@ -1,8 +1,17 @@
 # Sites from GitHub
 
-The server can get the source code of a website from GitHub, build it and run it. This needs Git, and also the .NET SDK for .NET apps or Node.js for front ends. [Components](components#tools) installs them for you.
+The server can get the source code of a website from GitHub, build it and run it. This needs some [programs](github#needs) on the server.
 
 Only add repositories that you trust, because a build runs code from the repository.
+
+## What is needed {#needs}
+
+- **Git,** always.
+- **The .NET SDK,** for .NET apps.
+- **Node.js,** for front ends and Node.js apps. Some projects need a newer version than you have; the build log then names it.
+- **Python,** for Python apps.
+
+[Components](components#tools) installs the first three for you.
 
 ## Repository {#repository}
 
@@ -16,17 +25,27 @@ The branch to build. Leave it empty for the default branch of the repository, us
 
 ## Project file or folder {#project}
 
-Leave it empty, and the server looks for it: the only ASP.NET Core project, or else a `package.json` with a build script, or else an `index.html`.
+Leave it empty, and the server looks for it: the only ASP.NET Core project, or else a `package.json`, a Python app or an `index.html`.
 
 When the repository holds more than one web project, enter the one you want, such as `src/Shop/Shop.csproj`. When the website is in a subfolder, enter that folder, such as `frontend`.
 
 ## Update a website {#update}
 
-Choose **Update from Repository** in the Actions pane to get and build the newest version. This never happens by itself.
+Choose **Update from Repository** in the Actions pane to get and build the newest version. Or let it happen [by itself](github#automatic).
 
 - The website keeps running during the build. Visitors only wait for a moment while the new version starts.
 - A version that does not build is not installed. When a new version does not start, the previous one is put back.
 - Files that the app made itself, such as a database or uploads, stay. So do files that you changed on the server, such as `appsettings.json`.
+
+## Update automatically {#automatic}
+
+The server looks every 5 minutes for a new version in the branch, and installs it. Everybody who can change that branch then changes your website. A version that does not build or start is not used, and is not tried again until there is a newer one.
+
+## Test version {#test}
+
+**Add Test Version...** makes a second website from another branch, such as `develop`, at its own address. Try it there. When it is good, choose **Put Test Version in Use** on the page of the test version. The two websites then change branches and both are built again, so going back works in the same way. From then on, updates of the website come from the branch that was tested.
+
+Each website keeps its own data. What you try in the test version is not seen by visitors, and the website keeps the data that it had.
 
 ## Go back to an earlier version {#versions}
 
@@ -51,4 +70,5 @@ Choose **View Last Build Log** in the Actions pane. The reason is near the end. 
 
 - **The repository does not exist, or it is private:** check the name, and set a token for a private repository.
 - **The repository holds several web projects:** enter the right one in **Deployment Settings...**.
+- **This project needs a newer Node.js:** install the version that the text names.
 - **Building needs the .NET SDK:** install it with [Components](components#tools).

@@ -18,6 +18,7 @@ public sealed partial class HelpTests
         var articles = Directory.GetFiles(Path.Combine(Manager, "Help"), "*.md").ToDictionary(f => Path.GetFileNameWithoutExtension(f), f => File.ReadAllText(f).ReplaceLineEndings("\n"));
         var known = articles.SelectMany(a => Section().Matches(a.Value).Select(m => $"{a.Key}#{m.Groups[1].Value}").Prepend(a.Key)).ToHashSet();
         var code = Directory.GetFiles(Manager, "*.cs").ToDictionary(f => Path.GetFileName(f), File.ReadAllText);
+        code["SiteChecker.cs"] = File.ReadAllText(Path.Combine(Manager, "../Karen/SiteChecker.cs"));
         var used = articles.SelectMany(a => Link().Matches(a.Value).Select(m => (From: a.Key, To: m.Groups[1].Value)))
             .Concat(code.SelectMany(c => Topic().Matches(c.Value).Select(m => (From: c.Key, To: m.Groups[1].Value))))
             .Concat(code.SelectMany(c => Article().Matches(c.Value).Select(m => (From: c.Key, To: m.Groups.Values.Skip(1).First(g => g.Success).Value)))).ToList();

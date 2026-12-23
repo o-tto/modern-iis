@@ -113,8 +113,8 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
     {
         List<CheckItem> items = [];
         var secure = site.Bindings.Any(b => b.Protocol == "https");
-        items.Add(!secure ? site.Bindings.All(OnlyHere) ? Good("https", "Not needed: this site is only visible on this computer.") : Warn("https", "This site has no https binding, so others on the way can read and change everything.", "certificates#choose")
-            : !site.RedirectToHttps && site.Bindings.Any(b => b.Protocol == "http") ? Warn("https", "Visitors can still use http. Switch on \"Send visitors to https\" in Bindings.") : Good("https", "Visitors use https."));
+        items.Add(!secure ? site.Bindings.All(OnlyHere) ? Good("https", "Not needed: this site is only visible on this computer.") : Warn("https", "This site has no https binding, so others on the way can read and change everything.", "certificates#kinds")
+            : !site.RedirectToHttps && site.Bindings.Any(b => b.Protocol == "http") ? Warn("https", "Visitors can still use http. Turn on \"Redirect http visitors to https\" in Basic Settings.", "websites#redirect") : Good("https", "Visitors use https."));
         foreach (var c in certificates.Where(c => site.Bindings.Any(b => b.Certificate.Equals(c.Config.Name, StringComparison.OrdinalIgnoreCase)) && c.Expires < DateTimeOffset.Now.AddDays(14))) items.Add(Warn("Certificate", $"'{c.Config.Name}' expires on {c.Expires:yyyy-MM-dd}."));
 
         var headers = new Dictionary<string, string>(site.ResponseHeaders, StringComparer.OrdinalIgnoreCase);
@@ -143,7 +143,7 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
         if (headers.TryGetValue("X-Powered-By", out var by)) items.Add(Warn("X-Powered-By", $"The app tells everybody what it is made with: {by}."));
 
         if (site.Type == SiteType.App) items.AddRange(Dotnet(site.PhysicalPath));
-        if (site.Type != SiteType.Proxy) items.Add(ownAccounts ? Good("User", $"The site runs as {pool?.Account}.") : Warn("User", "The site runs as you, with all your rights. Install Modern IIS to give every site its own user.", "permissions#accounts"));
+        if (site.Type != SiteType.Proxy) items.Add(ownAccounts ? Good("User", $"The site runs as {pool?.Account}.") : Warn("User", "The site runs as you, with all your rights. Install Modern IIS to give every site its own user.", "security#users"));
         if (site.SignIn.IsOn && !secure && !site.Bindings.All(OnlyHere)) items.Add(Bad("Sign-in", "Passwords travel over http, where others on the way can read them. Add an https binding.", "sign-in#https"));
         if (!site.Limits.BlockAttackers) items.Add(Warn("Attackers", "Addresses that look for weak spots are not shut out. Switch this on in Limits.", "limits#attackers"));
         return [.. items];

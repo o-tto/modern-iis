@@ -23,6 +23,25 @@ The manager only works on the computer itself, not over the network. Administrat
 - Install [updates](components#update) soon, for Modern IIS and for your own apps.
 - Use https, and [redirect http visitors](websites#redirect) to it.
 - Close websites that are not for everybody with [IP address restrictions](ip-restrictions), or keep them behind a VPN.
-- Make backups. See [Where are my files?](components#files).
+- Turn on [Shut out attackers](limits#attackers).
+- Make [backups](backup).
+- Run the **Security Check** of each website.
 
-Modern IIS does not limit the number of requests per visitor or the memory of a website, and it keeps no log of all requests.
+## Security check {#check}
+
+**Security Check** in the Actions pane of a website looks at https, the headers, the user, the version of .NET and the limits. A point with a ! is advice, and not always needed. The check does not look for mistakes in the app itself.
+
+## Safe headers {#headers}
+
+Some headers tell browsers to be careful with a website. **Add Safe Headers** in the security check adds these, and you can change them later under [HTTP Headers](http-headers):
+
+- **X-Content-Type-Options** keeps a browser from treating a file as something else.
+- **Referrer-Policy** keeps the addresses of your pages away from other websites.
+- **X-Frame-Options** keeps other websites from showing yours inside theirs. Remove it when that is what you want.
+- **Strict-Transport-Security** makes browsers only use https for this website, for a year. Only added when the website uses https.
+
+**Content-Security-Policy** says where a page may load scripts from. A wrong one breaks a website, so the maker of the website has to write it.
+
+## .NET versions {#dotnet}
+
+Every version of .NET gets security updates for a few years only. After that, an app has to be built for a newer one. In most projects that is one line in the project file, `TargetFramework`, followed by a test.

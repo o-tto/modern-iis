@@ -35,7 +35,7 @@ Good to know:
 - Every site runs as its own user, which cannot open your files. The manager asks to give it access to the folder of each new site. Apps may write in their folder; static sites are only read.
 - Whoever installs it can use the manager as a normal user.
 - Sites that you made with `run.cmd` or `run.sh` are copied when you install.
-- On Windows, the firewall keeps other computers out until you allow them. Run this as administrator: `netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"`
+- On Windows, the firewall keeps other computers out until you allow them: choose **Open the Firewall** on the page of a site, or run this as administrator: `netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"`
 
 ## Safety
 
@@ -52,8 +52,6 @@ Not there yet:
 
 - Automatic security fixes: .NET is inside Modern IIS, so the updates of Windows or Linux do not renew it. Each fix in .NET needs a new version of Modern IIS, so keep it up to date
 - Limits on what a site may reach in your network
-- A log of all requests, to look back at what happened
-- Limits on memory per site, and on the number of requests per visitor
 - A review of the security by somebody from outside
 - A signature on the downloaded file, so Windows warns about an unknown publisher
 
@@ -82,6 +80,17 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 - HTTP headers and IP address restrictions per site
 - Requests and average response time of the last minute, hour, day and week, for the server and per site
 - Environment variables per pool, plus those in the app's `web.config`
+- Node.js and Python apps, and several apps under one site
+- Sign-in with a password, or with an account of Google, Microsoft or GitHub
+- Redirects, own error pages, a maintenance page, and limits per site: upload, speed, requests per visitor, memory
+- Shutting out attackers, and a security check per site
+- Live requests, slowest pages, grouped errors, and processor and memory per app. All requests are logged in the format of IIS
+- **Why Doesn't It Work?**: checks the ports, app, domain name, certificate and firewall
+- Automatic updates from GitHub, and a test version of a site that you put in use with one click
+- Scheduled tasks, health checks, daily recycling, and apps that sleep when nobody visits
+- Notifications by e-mail or on your phone, and a status page
+- Backup of everything in one encrypted file, also to move to another computer
+- Dynamic DNS, a temporary address to share a site, QR codes, and dropping a folder or zip file on the window
 - Live console output, events and worker processes in the manager
 
 ## What to put in a site
@@ -92,7 +101,8 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 | Vue, React, Angular or Svelte | Folder on this machine | the result of `npm run build`, usually `dist`. Turn on **Single-page app** in Basic Settings if it has its own addresses |
 | ASP.NET Core: Razor, MVC, Blazor, or an API with a front end inside | Folder on this machine | the result of `dotnet publish` |
 | Source code of any of these | GitHub repository | found and built for you |
-| Something that already runs, such as Node.js | Another web server (reverse proxy) | its address, such as `http://localhost:3000` |
+| A Node.js or Python app | Folder on this machine | the folder with `package.json` or `app.py` |
+| Something that already runs on its own port | Another web server (reverse proxy) | its address, such as `http://localhost:3000` |
 
 A front end and an API that are separate can share one site: add the front end as a site, and a path rule that sends `/api` to the API.
 
@@ -105,7 +115,7 @@ Choose type **https** in a binding, then pick an existing certificate or have a 
 
 ## Sites from GitHub
 
-Choose **GitHub repository** in **Add Website...** and enter `owner/name`. This machine needs `git` and the .NET SDK, or Node.js for a repository that only holds a front end. After you merge something, choose **Update from Repository**.
+Choose **GitHub repository** in **Add Website...** and enter `owner/name`. This machine needs `git` and the .NET SDK, or Node.js for a repository that only holds a front end. After you merge something, choose **Update from Repository**, or turn on **Update automatically**.
 
 - The project is found automatically: the only ASP.NET Core project, or else a `package.json` with a build script, or else an `index.html`. If there are more, choose one in **Deployment Settings**. A front end next to an ASP.NET Core project has to be built by that project.
 - The site stays available during the build. Visitors only wait while the files are replaced and the app starts.

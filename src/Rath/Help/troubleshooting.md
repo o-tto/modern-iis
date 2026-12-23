@@ -1,10 +1,14 @@
 # Troubleshooting
 
-Start on the page of the website: when something is wrong, the reason is in red under the title. **Console Output** shows what the app says itself, and **Event Log** what the server did.
+**Why Doesn't It Work?** in the Actions pane of a website looks at everything below by itself, and says what to do.
+
+You can also look yourself. Start on the page of the website: when something is wrong, the reason is in red under the title. **Console Output** shows what the app says itself, and **Event Log** what the server did.
 
 ## What the error page means {#errors}
 
-- **403 Forbidden:** the visitor is not in the [IP address restrictions](ip-restrictions).
+- **401 Unauthorized:** the visitor has to [sign in](sign-in).
+- **403 Forbidden:** the visitor is not in the [IP address restrictions](ip-restrictions), or was [shut out](limits#attackers).
+- **413 Content Too Large and 429 Too Many Requests:** the visitor is over one of the [limits](limits).
 - **404 Not Found, "No website on this server is configured for this address":** no started website has a [binding](bindings) for this name and port. Check the host name, and whether the website is stopped.
 - **404 Not Found, "The requested file does not exist":** the website works, but this file is not in its folder. For a front end with its own addresses, turn on [Single-page app](websites#spa).
 - **502 Bad Gateway:** the app stopped while it was answering, or the other server cannot be reached.
@@ -13,6 +17,10 @@ Start on the page of the website: when something is wrong, the reason is in red 
 - **508 Loop Detected:** a reverse proxy website forwards to itself. Check the address of the other server.
 
 Another error page than these comes from the app itself.
+
+## The server cannot open the folder {#access}
+
+Every website has its own user, which needs access to its folder. Open **Basic Settings...** and choose **OK**; the manager offers to give it. See [Access to folders](security#folders).
 
 ## The app does not start {#start}
 
@@ -32,7 +40,7 @@ Common reasons:
 
 When the website works on this computer but not from another one, the firewall usually keeps visitors out.
 
-On Windows, open a command prompt as administrator and run this once:
+Choose **Open the Firewall** in the Actions pane of the website. When the server is not installed, or you prefer to do it yourself, open a command prompt as administrator on Windows and run this once:
 
     netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"
 
@@ -45,6 +53,20 @@ Also check these:
 - The binding uses **All Unassigned**, and not `127.0.0.1`.
 - The host name leads to this server.
 - The router forwards ports 80 and 443 to this server, for visitors from the internet.
+
+## What the app says {#output}
+
+An app writes its problems to its console. Open **Errors** on the page of the website for the errors, with the same ones put together, or **Console Output** for everything.
+
+## The domain name leads somewhere else {#dns}
+
+A name such as `www.example.com` needs a DNS record at your domain provider.
+
+1. Find the internet address of your network. The check of the website shows it.
+2. Make an **A** record for the name, with that address.
+3. Wait. It can take from a few minutes to a day before everybody sees the change.
+
+When your address changes now and then, use [Dynamic DNS](dynamic-dns). When the name leads to a service in front of your server, such as Cloudflare, another address is normal.
 
 ## The browser warns about the certificate {#certificate}
 

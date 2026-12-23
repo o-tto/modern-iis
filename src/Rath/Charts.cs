@@ -12,8 +12,8 @@ internal sealed class Dashboard : UserControl
 {
     private static StatisticsPeriod _period = StatisticsPeriod.Hour; // the same on every page
 
-    private readonly Chart _requests = new("Requests", "#2E8B2E", p => p.Requests, n => n.ToString("N0", CultureInfo.CurrentCulture), 5);
-    private readonly Chart _times = new("Average Response Time", "#2A6FBB", p => p.Milliseconds, Duration, 10);
+    private readonly Chart _requests = new("Requests", "#2E8B2E", n => n.ToString("N0", CultureInfo.CurrentCulture), 5);
+    private readonly Chart _times = new("Average Response Time", "#2A6FBB", Duration, 10);
     private readonly TextBlock _empty = Ui.Text("", color: "#555555");
 
     public StatisticsPeriod Period => _period;
@@ -29,8 +29,11 @@ internal sealed class Dashboard : UserControl
 
     public void Show(Statistics? statistics)
     {
-        _requests.Show(statistics, statistics?.Requests);
-        _times.Show(statistics, statistics?.Milliseconds);
+        if (statistics is not null)
+        {
+            _requests.Show([.. statistics.Points.Select(p => (double?)p.Requests)], statistics.Start, statistics.StepSeconds, statistics.Requests);
+            _times.Show([.. statistics.Points.Select(p => p.Milliseconds)], statistics.Start, statistics.StepSeconds, statistics.Milliseconds);
+        }
         _empty.Text = statistics is { Requests: 0 } ? "No requests in this period." : "";
     }
 
@@ -46,15 +49,16 @@ internal sealed class Chart : Control
     private readonly string _title;
     private readonly IPen _line;
     private readonly IBrush _color, _area;
-    private readonly Func<StatisticsPoint, double?> _value;
     private readonly Func<double, string> _format;
     private readonly double _smallestScale;
-    private Statistics? _data;
+    private double?[]? _data;
+    private DateTimeOffset _start;
+    private double _step;
     private double? _headline, _pointer;
 
-    public Chart(string title, string color, Func<StatisticsPoint, double?> value, Func<double, string> format, double smallestScale)
+    public Chart(string title, string color, Func<double, string> format, double smallestScale)
     {
-        (_title, _value, _format, _smallestScale) = (title, value, format, smallestScale);
+        (_title, _format, _smallestScale) = (title, format, smallestScale);
         _color = Brush.Parse(color);
         _area = new SolidColorBrush(Color.Parse(color), 0.18);
         _line = new Pen(_color, 2, lineJoin: PenLineJoin.Round, lineCap: PenLineCap.Round);
@@ -62,7 +66,8 @@ internal sealed class Chart : Control
         ClipToBounds = true;
     }
 
-    public void Show(Statistics? data, double? headline) { (_data, _headline) = (data, headline); InvalidateVisual(); }
+    /// <param name="data">Null for a moment without a measurement.</param>
+    public void Show(double?[] data, DateTimeOffset start, double stepSeconds, double? headline) { (_data, _start, _step, _headline) = (data, start, stepSeconds, headline); InvalidateVisual(); }
 
     protected override void OnPointerMoved(PointerEventArgs e) { base.OnPointerMoved(e); _pointer = e.GetPosition(this).X; InvalidateVisual(); }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); _pointer = null; InvalidateVisual(); }
@@ -75,7 +80,7 @@ internal sealed class Chart : Control
         for (var i = 1; i < 10; i++) { var x = Math.Round(plot.X + plot.Width * i / 10) + 0.5; context.DrawLine(Grid, new(x, plot.Top), new(x, plot.Bottom)); }
         for (var i = 1; i < 4; i++) { var y = Math.Round(plot.Y + plot.Height * i / 4) + 0.5; context.DrawLine(Grid, new(plot.Left, y), new(plot.Right, y)); }
 
-        var values = _data?.Points.Select(_value).ToArray() ?? [];
+        var values = _data ?? [];
         var scale = Scale(Math.Max(_smallestScale, values.Max() ?? 0));
         Point At(int i, double value) => new(plot.X + plot.Width * (values.Length < 2 ? 0 : (double)i / (values.Length - 1)), plot.Bottom - plot.Height * value / scale);
 
@@ -103,7 +108,7 @@ internal sealed class Chart : Control
         var position = At(index, values[index] ?? 0);
         context.DrawLine(Cross, new(position.X, plot.Top), new(position.X, plot.Bottom));
         if (values[index] is not null) context.DrawEllipse(_color, new Pen(Brushes.White, 2), position, 4.5, 4.5);
-        var text = Layout($"{Moment(index)}   {(values[index] is { } v ? _format(v) : "no requests")}", Ink, false);
+        var text = Layout($"{Moment(index)}   {(values[index] is { } v ? _format(v) : "nothing")}", Ink, false);
         var box = new Rect(Math.Clamp(position.X + 8, plot.Left, Math.Max(plot.Left, plot.Right - text.Width - 12)), plot.Top + 5, text.Width + 10, text.Height + 6);
         context.DrawRectangle(Brush.Parse("#FFFFE1"), Cross, box);
         context.DrawText(text, new(box.X + 5, box.Y + 3));
@@ -111,8 +116,8 @@ internal sealed class Chart : Control
 
     private string Moment(int index)
     {
-        var time = _data!.Start.AddSeconds(index * _data.StepSeconds).ToLocalTime();
-        return time.ToString(_data.StepSeconds < 60 ? "HH:mm:ss" : _data.StepSeconds < 3600 ? "HH:mm" : "ddd HH:mm", CultureInfo.CurrentCulture);
+        var time = _start.AddSeconds(index * _step).ToLocalTime();
+        return time.ToString(_step < 60 ? "HH:mm:ss" : _step < 3600 ? "HH:mm" : "ddd HH:mm", CultureInfo.CurrentCulture);
     }
 
     /// <summary>The next round number, so that the scale does not jump with every request.</summary>

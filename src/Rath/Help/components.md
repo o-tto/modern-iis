@@ -33,6 +33,6 @@ The settings are in one folder:
 - **Windows:** `C:\ProgramData\ModernIIS`
 - **Linux:** `/var/lib/modern-iis`
 
-In it are the settings file `modern-iis.json`, and folders for certificates, logs and copies from before each update. Websites from GitHub are in the folder `sites`, with the data that the apps saved. Include this whole folder in your backup, and keep that backup private: it holds the keys of your certificates.
+In it are the settings file `modern-iis.json`, and folders for certificates, logs and copies from before each update. Websites from GitHub are in the folder `sites`, with the data that the apps saved. The easiest copy of all this is a [backup](backup).
 
 The program itself is in `C:\Program Files\Modern IIS` or `/opt/modern-iis`.
