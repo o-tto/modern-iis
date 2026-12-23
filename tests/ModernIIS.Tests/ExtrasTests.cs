@@ -130,6 +130,8 @@ public sealed class ExtrasTests
         await server.Control.ShareAsync(id);
         await server.UntilAsync(async () => (await server.Control.GetStateAsync()).Shares is [{ Address: "https://abc-1.lhr.life" }]);
         var port = int.Parse(File.ReadAllText(seen).Split("80:127.0.0.1:")[1].Split(' ')[0]);
+        // This service answers at once, and a real one never does. So the proxy can still be opening the port.
+        await server.UntilAsync(async () => { try { await server.StatusAsync(port, "/", "abc-1.lhr.life"); return true; } catch (HttpRequestException) { return false; } });
         Assert.StartsWith("Hello", await server.GetAsync(port, "/", "abc-1.lhr.life"));
         await server.Control.UpdateSiteAsync(await SiteAsync(server, id) with { Maintenance = new() { On = true } });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await server.StatusAsync(port, "/", "abc-1.lhr.life"));

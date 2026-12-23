@@ -40,7 +40,7 @@ Common reasons:
 
 When the website works on this computer but not from another one, the firewall usually keeps visitors out.
 
-Choose **Open the Firewall** in the Actions pane of the website. When the server is not installed, or you prefer to do it yourself, open a command prompt as administrator on Windows and run this once:
+Choose **Open the Firewall** in the Actions pane of the website. For a website that is [only for the home network](ip-restrictions#home), it opens the port only there. When the server is not installed, or you prefer to do it yourself, open a command prompt as administrator on Windows and run this once:
 
     netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"
 

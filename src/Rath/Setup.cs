@@ -472,6 +472,7 @@ internal static class Setup
             File.Delete(Shortcut);
             // Only there when the firewall was opened, so a failure is normal.
             Start(Path.Combine(Environment.SystemDirectory, "netsh.exe"), out _, "advfirewall", "firewall", "delete", "rule", "name=Modern IIS");
+            Start(Path.Combine(Environment.SystemDirectory, "netsh.exe"), out _, "advfirewall", "firewall", "delete", "rule", "name=Modern IIS (home network)");
             Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(WindowsUninstall, throwOnMissingSubKey: false);
         }
         else if (File.Exists(DesktopFile)) File.Delete(DesktopFile);

@@ -13,7 +13,7 @@ internal sealed class Dashboard : UserControl
     private static StatisticsPeriod _period = StatisticsPeriod.Hour; // the same on every page
 
     private readonly Chart _requests = new("Requests", "#2E8B2E", n => n.ToString("N0", CultureInfo.CurrentCulture), 5);
-    private readonly Chart _times = new("Average Response Time", "#2A6FBB", Duration, 10);
+    private readonly Chart _times = new("Typical Response Time", "#2A6FBB", Duration, 10);
     private readonly TextBlock _empty = Ui.Text("", color: "#555555");
 
     public StatisticsPeriod Period => _period;
@@ -48,7 +48,8 @@ internal sealed class Dashboard : UserControl
         if (statistics is not null)
         {
             _requests.Show([.. statistics.Points.Select(p => (double?)p.Requests)], statistics.Start, statistics.StepSeconds, statistics.Requests);
-            _times.Show([.. statistics.Points.Select(p => p.Milliseconds)], statistics.Start, statistics.StepSeconds, statistics.Milliseconds);
+            // Older numbers only have an average.
+            _times.Show([.. statistics.Points.Select(p => p.Typical ?? p.Milliseconds)], statistics.Start, statistics.StepSeconds, statistics.Typical, statistics.Milliseconds is { } average ? $"average {Duration(average)}" : "");
         }
         _empty.Text = statistics is { Requests: 0 } ? "No requests in this period." : statistics is { Errors: > 0 } ? $"{statistics.Errors:N0} failed." : "";
         _empty.Foreground = Brush.Parse(statistics is { Errors: > 0 } ? "#A80000" : "#555555");
@@ -72,6 +73,7 @@ internal sealed class Chart : Control
     private DateTimeOffset _start;
     private double _step;
     private double? _headline, _pointer;
+    private string _note = "";
 
     public Chart(string title, string color, Func<double, string> format, double smallestScale)
     {
@@ -84,7 +86,7 @@ internal sealed class Chart : Control
     }
 
     /// <param name="data">Null for a moment without a measurement.</param>
-    public void Show(double?[] data, DateTimeOffset start, double stepSeconds, double? headline) { (_data, _start, _step, _headline) = (data, start, stepSeconds, headline); InvalidateVisual(); }
+    public void Show(double?[] data, DateTimeOffset start, double stepSeconds, double? headline, string note = "") { (_data, _start, _step, _headline, _note) = (data, start, stepSeconds, headline, note); InvalidateVisual(); }
 
     protected override void OnPointerMoved(PointerEventArgs e) { base.OnPointerMoved(e); _pointer = e.GetPosition(this).X; InvalidateVisual(); }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); _pointer = null; InvalidateVisual(); }
@@ -114,7 +116,7 @@ internal sealed class Chart : Control
         }
         context.DrawRectangle(null, Frame, plot.Deflate(0.5));
 
-        Write(context, _title + (_headline is { } h ? $": {_format(h)}" : ""), new(plot.X, 1), Ink, bold: true);
+        Write(context, _title + (_headline is { } h ? $": {_format(h)}" : "") + (_note == "" ? "" : $" ({_note})"), new(plot.X, 1), Ink, bold: true);
         Write(context, _format(scale), new(plot.Right, 1), Quiet, right: true);
         if (_data is null) return;
         Write(context, Moment(0), new(plot.X, plot.Bottom + 2), Quiet);

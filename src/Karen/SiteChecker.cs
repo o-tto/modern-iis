@@ -50,6 +50,7 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
         else items.Add(problem is null ? await AnswerAsync(site.ForwardTo.TrimEnd('/'), site) : Bad("Other server", problem));
 
         if (site.Maintenance.On) items.Add(Warn("Maintenance page", "It is on, so visitors on other computers do not see the site."));
+        if (site.HomeOnly) items.Add(Good("Visitors", "Only the home network can see this site."));
         if (site.AllowedAddresses.Count > 0) items.Add(Warn("Allowed addresses", "Only visitors from the listed addresses can see this site."));
         foreach (var name in site.Bindings.Select(b => b.Certificate).Where(c => c != "").Distinct())
         {
@@ -68,7 +69,7 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
             if (certificates.FirstOrDefault(c => c.Config.Name.Equals(b.Certificate, StringComparison.OrdinalIgnoreCase)) is { } used && !used.Config.Covers(b.Host)) items.Add(Bad("Certificate", $"'{b.Certificate}' is not for {b.Host}."));
 
         foreach (var host in site.Bindings.Select(b => b.Host).Where(h => h != "" && h[0] != '*').Distinct(StringComparer.OrdinalIgnoreCase)) items.Add(await NameAsync(host));
-        if (site.Bindings.Any(b => !OnlyHere(b))) items.Add(await Firewall.CheckAsync([.. site.Bindings.Select(b => b.Port).Distinct()]));
+        if (site.Bindings.Any(b => !OnlyHere(b))) items.Add(await Firewall.CheckAsync(site));
         return [.. items];
     }
 
@@ -212,73 +213,5 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
             try { if (AppLocator.Find(new SiteConfig { Name = site.Name, PhysicalPath = site.PhysicalPath, ApplicationPool = "", Type = site.Type ?? AppLocator.Guess(site.PhysicalPath) }, null).Warning is { } warning) items.Add(Warn("Folder", warning)); }
             catch (AppNotFoundException e) { items.Add(Bad("Folder", e.Message)); }
         return [.. items];
-    }
-}
-
-/// <summary>Lets visitors on other computers in.</summary>
-internal static class Firewall
-{
-    private const string Rule = "Modern IIS";
-    private static string Netsh => Path.Combine(Environment.SystemDirectory, "netsh.exe");
-    private static readonly string[] Ufw = ["/usr/sbin/ufw", "/sbin/ufw"];
-    /// <summary>The firewall of Fedora.</summary>
-    private static readonly string[] Firewalld = ["/usr/bin/firewall-cmd", "/bin/firewall-cmd"];
-
-    public static async Task<CheckItem> CheckAsync(IReadOnlyList<int> ports)
-    {
-        const string title = "Firewall", closed = "The firewall of this computer may keep other computers out. Choose Open the Firewall.", help = "troubleshooting#unreachable";
-        if (OperatingSystem.IsWindows())
-            return (await RunAsync(Netsh, "advfirewall", "firewall", "show", "rule", $"name={Rule}")).Code == 0 ? new(CheckLevel.Good, title, "It lets visitors of Modern IIS in.") : new(CheckLevel.Warning, title, closed, help);
-        if (await FirewalldAsync() is { } firewalld)
-        {
-            if (!Environment.IsPrivilegedProcess) return new(CheckLevel.Warning, title, "Only an installed Modern IIS can look at the firewall.", help);
-            foreach (var port in ports) if ((await RunAsync(firewalld, $"--query-port={port}/tcp")).Code != 0) return new(CheckLevel.Warning, title, closed, help);
-            return new(CheckLevel.Good, title, "The ports of this site are open.");
-        }
-        if (Ufw.FirstOrDefault(File.Exists) is not { } ufw) return new(CheckLevel.Good, title, "No firewall was found on this computer.");
-        if (!Environment.IsPrivilegedProcess) return new(CheckLevel.Warning, title, "Only an installed Modern IIS can look at the firewall.", help);
-        var (_, text) = await RunAsync(ufw, "status");
-        if (!text.Contains("Status: active", StringComparison.Ordinal)) return new(CheckLevel.Good, title, "It is off.");
-        var missing = ports.Where(p => !text.Split('\n').Any(l => l.Contains("ALLOW", StringComparison.Ordinal) && l.TrimStart().Split(' ', '/')[0].Split(',').Contains(p.ToString()))).ToList();
-        return missing.Count == 0 ? new(CheckLevel.Good, title, "The ports of this site are open.") : new(CheckLevel.Warning, title, closed, help);
-    }
-
-    public static async Task OpenAsync(IReadOnlyList<int> ports)
-    {
-        if (!Environment.IsPrivilegedProcess) throw new ConfigException("Only an installed Modern IIS can change the firewall. Install it, or use the command in the help.");
-        if (OperatingSystem.IsWindows())
-        {
-            // For the program and not for a port, so that later sites work as well.
-            if ((await RunAsync(Netsh, "advfirewall", "firewall", "show", "rule", $"name={Rule}")).Code == 0) return;
-            var (code, text) = await RunAsync(Netsh, "advfirewall", "firewall", "add", "rule", $"name={Rule}", "dir=in", "action=allow", "protocol=TCP", $"program={ChildProcess.Sibling("Runkle")}");
-            if (code != 0) throw new ConfigException("The firewall was not changed: " + text.Trim());
-            return;
-        }
-        if (await FirewalldAsync() is { } firewalld)
-        {
-            // Once for now, and once for after a restart.
-            foreach (var port in ports)
-                foreach (string[] when in new string[][] { [], ["--permanent"] })
-                    if (await RunAsync(firewalld, [.. when, $"--add-port={port}/tcp"]) is { Code: not 0 } refused) throw new ConfigException("The firewall was not changed: " + refused.Text.Trim());
-            return;
-        }
-        var ufw = Ufw.FirstOrDefault(File.Exists) ?? throw new ConfigException("No firewall was found on this computer, so there is nothing to open.");
-        foreach (var port in ports) if (await RunAsync(ufw, "allow", $"{port}/tcp") is { Code: not 0 } failed) throw new ConfigException("The firewall was not changed: " + failed.Text.Trim());
-    }
-
-    /// <summary>Null when it is not there or switched off.</summary>
-    private static async Task<string?> FirewalldAsync() => Firewalld.FirstOrDefault(File.Exists) is { } program && (await RunAsync(program, "--state")).Code == 0 ? program : null;
-
-    private static async Task<(int Code, string Text)> RunAsync(string program, params string[] arguments)
-    {
-        try
-        {
-            using var process = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true })!;
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var (output, error) = (process.StandardOutput.ReadToEndAsync(limit.Token), process.StandardError.ReadToEndAsync(limit.Token));
-            await process.WaitForExitAsync(limit.Token);
-            return (process.ExitCode, await output + await error);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or OperationCanceledException) { return (-1, e.Message); }
     }
 }

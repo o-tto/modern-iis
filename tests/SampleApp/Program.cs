@@ -32,6 +32,13 @@ app.MapGet("/home", () => Environment.GetEnvironmentVariable("HOME"));
 app.MapGet("/env/{name}", (string name) => Environment.GetEnvironmentVariable(name) ?? "(not set)");
 app.MapGet("/seen", (HttpContext c) => new { Host = c.Request.Host.Value, Client = c.Connection.RemoteIpAddress?.ToString(), c.Request.Scheme });
 app.MapGet("/slow/{ms:int}", async (int ms) => { await Task.Delay(ms); return "done"; });
+app.MapGet("/live", async (HttpContext c) =>
+{
+    // What a camera sends: a new picture again and again, until the visitor leaves.
+    c.Response.ContentType = "multipart/x-mixed-replace; boundary=frame";
+    try { while (true) { await c.Response.WriteAsync("--frame\r\n\r\npicture\r\n", c.RequestAborted); await c.Response.Body.FlushAsync(c.RequestAborted); await Task.Delay(50, c.RequestAborted); } }
+    catch (OperationCanceledException) { }
+});
 app.MapPost("/size", async (HttpContext c) => { long n = 0; var b = new byte[65536]; int r; while ((r = await c.Request.Body.ReadAsync(b)) > 0) n += r; return n; });
 app.MapGet("/crash", () => Environment.FailFast("Self-destruct requested."));
 app.UseWebSockets();

@@ -397,6 +397,10 @@ internal sealed class AddWebsiteDialog : Dialog
     private readonly PathField _path;
     private readonly BindingFields _binding;
     private readonly ComboBox _type = new() { ItemsSource = new[] { "Detect automatically", ".NET app", "Static files", "Node.js app", "Python app" }, SelectedIndex = 0, Width = 220 };
+    private readonly ComboBox _who = Who(false);
+    /// <summary>Everybody, or only the home network.</summary>
+    internal static ComboBox Who(bool homeOnly) => new() { ItemsSource = new[] { "Everybody", "Only my home network" }, SelectedIndex = homeOnly ? 1 : 0, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
+    internal const string WhoNote = "With Only my home network, everybody from outside is refused, also when another server passes them on.";
     private readonly CheckBox _start = new() { Content = "Start Website immediately", IsChecked = true };
     private readonly CheckBox _safe = new() { Content = "Use safe settings (recommended)", IsChecked = true };
 
@@ -428,6 +432,7 @@ internal sealed class AddWebsiteDialog : Dialog
             Ui.Column(3, Ui.Row(Ui.Field("Site name:", _name, "websites#name"), pool), Ui.Note("The name in this manager. Visitors do not see it.")),
             Group("Content", Ui.Column(8, Ui.Field("Where the website comes from:", _source, "websites#content"), content, _repository, _forward)),
             Group("Binding", _binding),
+            Ui.Field("Who can visit this website?", _who, "ip-restrictions#home", WhoNote),
             Ui.Column(2, Ui.Row(_safe, Help.Icon("security#new")), safe),
             Ui.Option(_start, "websites#start", "Turn this off when you want to finish the settings first.")));
         Opened += (_, _) => _name.Focus();
@@ -453,9 +458,13 @@ internal sealed class AddWebsiteDialog : Dialog
             2 => new(name, "", binding, start, SiteType.Proxy, ForwardTo: _forward.Target, ForwardAuthority: _forward.Authority),
             _ => new(name, _path.Value, binding, start, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, 3 => SiteType.Node, 4 => SiteType.Python, _ => (SiteType?)null }),
         };
-        site = site with { SafeSettings = _safe.IsChecked == true };
+        site = site with { SafeSettings = _safe.IsChecked == true, HomeOnly = _who.SelectedIndex == 1 };
         // A wrong name or a double binding is refused anyway; this is about what only shows when the site is visited.
-        var found = (await _control.CheckNewAsync(site)).Where(i => i.Level != CheckLevel.Good).ToList();
+        var title = Title;
+        if (site.Deployment is not null) Title = "Add Website - looking into the repository..."; // takes a few seconds
+        List<CheckItem> found;
+        try { found = [.. (await _control.CheckNewAsync(site)).Where(i => i.Level != CheckLevel.Good)]; }
+        finally { Title = title; }
         if (found.Count > 0 && !await MessageDialog.AskAsync(this, Title!, string.Join("\n\n", found.Select(i => $"{i.Title}: {i.Text}")) + "\n\nAdd the website anyway?")) throw new OperationCanceledException();
         Result = await _control.AddSiteAsync(site);
     }

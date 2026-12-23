@@ -2,7 +2,7 @@
 
 ## All websites at once {#overview}
 
-The page of the server shows every website in one table. **Requests**, **Average** and **Failed** are about the period that you choose with **Show**. **CPU** and **Memory** are what its process uses now; a reverse proxy has no process of its own. Double-click a website to open it.
+The page of the server shows every website in one table. **Requests**, **Typical**, **Average** and **Failed** are about the period that you choose with **Show**. **CPU** and **Memory** are what its process uses now; a reverse proxy has no process of its own. Double-click a website to open it.
 
 - Red: the website has failed, or visitors cannot reach it.
 - Yellow: some requests failed (status 500 or higher), or the maintenance page is on.
@@ -11,7 +11,7 @@ Next to **Show** is how busy and full the computer is. The text turns red when t
 
 ## How visitors reach a website {#diagram}
 
-The page of a website shows the way of a request: the addresses that visitors use, what the server checks, and the app, files or other server that gives the answer. A ✓ is switched on, and a – is not. Above the arrows are the number of requests, and the average response time or the [path](path-rules).
+The page of a website shows the way of a request: the addresses that visitors use, what the server checks, and the app, files or other server that gives the answer. A ✓ is switched on, and a – is not. Above the arrows are the number of requests, and the [typical response time](monitoring#charts) or the [path](path-rules).
 
 A green arrow works. A grey one is stopped, and a red one leads to something that does not answer.
 
@@ -20,9 +20,11 @@ A green arrow works. A grey one is stopped, and a red one leads to something tha
 The charts on the page of the server count all websites together; those on the page of a website count only that one. Choose the period with **Show**, and point at a line to read a value.
 
 - **Requests:** how often something was asked. One page can be many requests, because every picture and script counts.
-- **Average Response Time:** how long it took until the answer was complete. Lower is better. A gap means that there were no visitors.
+- **Typical Response Time:** half of the requests got their complete answer faster than this. Lower is better. A gap means that there were no visitors.
 
-Connections that stay open on purpose, such as WebSockets, do not count in the response time.
+The average is next to it. When that is much higher, most visitors are served quickly and a few requests are very slow: look at the [slowest pages](monitoring#slowest). Moments from before version 0.6.1 only have an average, so the line shows that for them.
+
+Connections that stay open on purpose, such as WebSockets and the live images of a camera, do not count in the response time.
 
 ## Event log {#events}
 
@@ -50,13 +52,13 @@ The last 500 requests of a website, as they come in. Double-click one to read ev
 
 - **Red:** it failed, with a status of 500 or higher. Look at the errors of the app.
 - **Yellow:** it was refused or not found, with a status between 400 and 499.
-- **Blue:** it took more than a second.
+- **Blue:** it took more than a second. A connection that stays open on purpose does not turn blue.
 
 All requests are also in files, one per day, in the folder `logs/requests` of the server. They are in the format of IIS, so programs that read those logs can use them. They are kept for 30 days. The part of an address after the question mark is left out, because it can hold private things. The files hold the addresses of visitors, which are personal data.
 
 ## Slowest pages {#slowest}
 
-Which addresses take the most time, since the server started. Numbers in an address count as one page: `/orders/12` and `/orders/13` are together `/orders/{id}`. **Errors** counts the answers with status 500 or higher.
+Which addresses take the most time, since the server started. Numbers in an address count as one page: `/orders/12` and `/orders/13` are together `/orders/{id}`. **Errors** counts the answers with status 500 or higher. Addresses with a connection that stays open on purpose are left out.
 
 ## Errors {#errors}
 

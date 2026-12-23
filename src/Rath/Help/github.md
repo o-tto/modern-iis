@@ -13,6 +13,8 @@ Only add repositories that you trust, because a build runs code from the reposit
 
 [Components](components#tools) installs the first three for you.
 
+When you add a website, the server first looks into the repository. It tells you when it cannot read the repository, when the branch does not exist, and when a program is missing or too old. Some things only show during the build, such as a package that needs another version.
+
 ## Repository {#repository}
 
 Enter `owner/name` for a repository on GitHub, as in its address `github.com/owner/name`. For another Git server, enter the full https address.

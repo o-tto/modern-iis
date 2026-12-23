@@ -5,6 +5,26 @@ namespace ModernIIS.Ashby;
 /// <summary>Says that Node.js is too old, instead of the riddles that the tools give then.</summary>
 public static class NodeVersion
 {
+    /// <summary>The ones that say which Node.js they need, and then fail in a way that nobody understands.</summary>
+    public static readonly string[] Tools = ["vite", "next", "@angular/cli", "astro"];
+
+    /// <summary>The same as after the installation, from the list of packages that a project keeps.</summary>
+    public static async Task CheckListAsync(string folder)
+    {
+        var file = Path.Combine(folder, "package-lock.json");
+        if (!File.Exists(file)) return;
+        List<(string Name, string Needed)> all = [];
+        try
+        {
+            using var list = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+            if (!list.RootElement.TryGetProperty("packages", out var packages)) return;
+            foreach (var tool in Tools)
+                if (packages.TryGetProperty("node_modules/" + tool, out var package) && package.TryGetProperty("engines", out var engines) && engines.ValueKind == JsonValueKind.Object && engines.TryGetProperty("node", out var node) && node.GetString() is { } needed) all.Add((tool, needed));
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return; }
+        foreach (var (name, needed) in all) await CompareAsync(folder, name, needed);
+    }
+
     public static async Task CheckAsync(string folder, string packageFile)
     {
         if (!File.Exists(packageFile)) return;
@@ -16,9 +36,13 @@ public static class NodeVersion
             if (package.RootElement.TryGetProperty("name", out var title)) name = title.GetString();
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException) { return; }
-        if (string.IsNullOrWhiteSpace(needed)) return;
+        if (!string.IsNullOrWhiteSpace(needed)) await CompareAsync(folder, name ?? "This project", needed);
+    }
+
+    private static async Task CompareAsync(string folder, string name, string needed)
+    {
         var version = (await Tool.ReadAsync(folder, "node", "--version")).TrimStart('v');
-        if (Allows(needed, version) == false) throw new StepException($"{name ?? "This project"} needs Node.js {needed}, and this machine has {version}. Install a newer Node.js with Components.");
+        if (Allows(needed, version) == false) throw new StepException($"{name} needs Node.js {needed}, and this machine has {version}. Install a newer Node.js with Components.");
     }
 
     /// <summary>Null when the range is written in a way that is not known here. Then the tools themselves are left to judge.</summary>

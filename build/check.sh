@@ -40,7 +40,7 @@ cat > "$data/modern-iis.json" <<JSON
     { "id": 1, "name": "check", "physicalPath": "$www", "applicationPool": "check", "type": "static", "bindings": [{ "port": 8024 }] },
     { "id": 2, "name": "shop", "physicalPath": "$apps/shop", "applicationPool": "shop", "bindings": [{ "port": 8025 }] },
     { "id": 3, "name": "blog", "physicalPath": "$apps/blog", "applicationPool": "blog", "bindings": [{ "port": 8026 }] },
-    { "id": 4, "name": "built", "physicalPath": "$installed/sites/built/www", "applicationPool": "built", "bindings": [{ "port": 8027 }], "deployment": { "repository": "$repository", "folder": "built" } } ],
+    { "id": 4, "name": "built", "physicalPath": "$installed/sites/built/www", "applicationPool": "built", "bindings": [{ "port": 8027 }], "homeOnly": true, "deployment": { "repository": "$repository", "folder": "built" } } ],
   "applicationPools": [{ "name": "check" }, { "name": "shop" }, { "name": "blog" }, { "name": "built" }] }
 JSON
 
@@ -74,9 +74,26 @@ else
 fi
 
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
-if [ "${OS:-}" = Windows_NT ]; then
-  powershell -NoProfile -Command "\$p = New-Object IO.Pipes.NamedPipeClientStream '.', '$pipe'; \$p.Connect(5000); \$b = [Text.Encoding]::ASCII.GetBytes(\"POST /sites/4/deploy HTTP/1.1\`r\`nHost: karen\`r\`nModernIIS-Version: $version\`r\`nContent-Length: 0\`r\`nConnection: close\`r\`n\`r\`n\"); \$p.Write(\$b, 0, \$b.Length); (New-Object IO.StreamReader \$p).ReadToEnd()" | head -1
-else curl -fsS -X POST -H "ModernIIS-Version: $version" --unix-socket /run/modern-iis/karen.sock http://karen/sites/4/deploy; fi
+# Asks the server something, as the manager does: method, address without the first slash, and JSON.
+karen() {
+  if [ "${OS:-}" = Windows_NT ]; then
+    METHOD=$1 ADDRESS=$2 BODY=${3:-} VERSION=$version PIPE=$pipe powershell -NoProfile -Command '$p = New-Object IO.Pipes.NamedPipeClientStream ".", $env:PIPE; $p.Connect(5000); $n = "`r`n"
+      $body = [Text.Encoding]::UTF8.GetBytes("$env:BODY")
+      $head = [Text.Encoding]::ASCII.GetBytes("$env:METHOD /$env:ADDRESS HTTP/1.1${n}Host: karen${n}ModernIIS-Version: $env:VERSION${n}Content-Type: application/json${n}Content-Length: $($body.Length)${n}Connection: close$n$n")
+      $p.Write($head, 0, $head.Length); $p.Write($body, 0, $body.Length); (New-Object IO.StreamReader $p).ReadToEnd()'
+  else curl -fsS -X "$1" -H "ModernIIS-Version: $version" -H "Content-Type: application/json" -d "${3:-}" --unix-socket /run/modern-iis/karen.sock "http://karen/$2"; echo; fi
+}
+look() { karen POST check "{ \"name\": \"look\", \"physicalPath\": \"\", \"binding\": { \"port\": 8029 }, \"startImmediately\": true, \"deployment\": { \"repository\": \"$1\" } }" > look.txt; cat look.txt; }
+look "$repository"; grep -q '^\[\]' look.txt
+look "$repository-gone"; grep -q 'fatal:' look.txt
+[ -z "$(ls -A "$installed/deployments/.look")" ]; echo "ok: looked into a repository as the build user, and left nothing behind"
+
+karen POST sites/4/firewall
+if [ "${OS:-}" = Windows_NT ]; then netsh advfirewall firewall show rule "name=Modern IIS (home network)" | tee firewall.txt; else ufw show added | tee firewall.txt; grep -q 'from 192.168.0.0/16 to any port 8027 proto tcp' firewall.txt; fi
+grep -q '192.168.0.0/16' firewall.txt; grep -qi 'fc00::/7' firewall.txt
+echo "ok: the firewall lets the home network in"
+
+karen POST sites/4/deploy
 for _ in $(seq 1 180); do curl -fs --max-time 3 http://127.0.0.1:8027/user >/dev/null && break; grep -q "Error .*Ashby" "$installed"/logs/*.log && break; sleep 1; done
 curl -fs --max-time 5 http://127.0.0.1:8027/user || { cat "$installed"/logs/*.log "$installed"/deployments/built/*.log; exit 1; }
 echo; echo "ok: built from its source, and running"
@@ -100,6 +117,7 @@ MODERNIIS_CHECK_BROKEN=1 refuses "a version that does not start"
 cmp "$settings" before.json; echo "ok: putting the old version back changed no settings"
 
 "$program" --setup remove
+if [ "${OS:-}" = Windows_NT ] && netsh advfirewall firewall show rule "name=Modern IIS (home network)"; then echo "The firewall is still open."; exit 1; fi
 if curl -fs --max-time 3 http://127.0.0.1:8024/ >/dev/null; then echo "The server still runs."; exit 1; fi
 cmp "$settings" before.json; echo "ok: removed, settings kept"
 setup; site "installed again, with the same settings"

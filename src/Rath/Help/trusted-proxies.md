@@ -8,6 +8,8 @@ The address that the other server uses to reach this one, or a range, one per li
 
 The other server tells in headers who the visitor is and whether they use https. This server only believes that from the addresses in this list, because anybody can send such headers. Without the address here, the app and the [IP address restrictions](ip-restrictions) see the other server as the visitor.
 
+A website that is [only for the home network](ip-restrictions#home) refuses the visitors that these servers pass on.
+
 Do not add addresses that you do not control.
 
 ## Example: a server at home behind a server on the internet {#example}

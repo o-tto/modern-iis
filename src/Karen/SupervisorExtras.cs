@@ -158,12 +158,22 @@ internal sealed partial class Supervisor
         return SiteChecker.SecurityAsync(site, pool?.Describe(), pool?.Port ?? 0, [.. _store.Current.Certificates.Select(_certificates.Describe)], pool is not null && Accounts.Of(pool.Config) is not null);
     }
 
-    public Task<CheckItem[]> CheckNewAsync(NewSite site) => _checker.BeforeAsync(site, _store.Current, _proxy.FailedPorts);
+    public async Task<CheckItem[]> CheckNewAsync(NewSite site)
+    {
+        var items = await _checker.BeforeAsync(site, _store.Current, _proxy.FailedPorts);
+        if (site.Deployment is null || items.Any(i => i.Title == "Git")) return items;
+        var source = Clean(site.Deployment);
+        // Git gets this text, and could take something else than an address for one of its options.
+        List<string> errors = [];
+        ConfigValidator.CheckDeployment(source, errors);
+        if (errors.Count > 0) throw new ConfigException(string.Join(" ", errors));
+        return [.. items, .. await _deployer.LookAsync(source)];
+    }
 
     public async Task OpenFirewallAsync(int id)
     {
-        await Firewall.OpenAsync([.. FindSite(id).Bindings.Select(b => b.Port).Distinct()]);
-        Events.Info("Karen", "The firewall lets visitors of Modern IIS in.");
+        await Firewall.OpenAsync(FindSite(id));
+        Events.Info("Karen", FindSite(id).HomeOnly ? "The firewall lets the home network in." : "The firewall lets visitors of Modern IIS in.");
     }
 
     // ---- Sharing ----
@@ -172,6 +182,7 @@ internal sealed partial class Supervisor
     {
         var site = FindSite(id);
         if (!site.AutoStart) throw new ConfigException("Start the site first.");
+        if (site.HomeOnly) throw new ConfigException("This website is only for the home network. Change that in IP Address Restrictions first.");
         _sharing.Start(site);
     }
     public void StopSharing(int id) => _sharing.Stop(id);
