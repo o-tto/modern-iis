@@ -1,5 +1,18 @@
 # Security
 
+## A new website {#new}
+
+**Use safe settings** in **Add Website** gives a new website what is right for nearly every website of its type:
+
+- [Shut out attackers](limits#attackers).
+- At most 1000 [requests per minute](limits#requests) and 100 [at the same moment](limits#visitor) for one visitor.
+- [Safe headers](security#headers) that the website does not send itself. A reverse proxy gets no **X-Frame-Options**, because the other server may be meant to be shown inside other pages.
+- Static files accept no uploads.
+
+Two things are left to you, because the server cannot know them. **Strict-Transport-Security** is remembered by browsers, so only use it when https will stay. **Content-Security-Policy** depends on what the pages load.
+
+Websites from before version 0.6.0 do not change by themselves. **Security Check > Use Safe Settings** does the same for them.
+
 ## Every website has its own user {#users}
 
 When Modern IIS is installed, every website runs as its own user, without a password, just like the application pools of IIS. On Windows that is `Modern IIS\` with the name of the application pool, and on Linux a name that begins with `modern-iis-`. **Worker Processes** shows it.
@@ -33,7 +46,7 @@ The manager works on the computer itself. From another computer it only works th
 
 ## Safe headers {#headers}
 
-Some headers tell browsers to be careful with a website. **Add Safe Headers** in the security check adds these, and you can change them later under [HTTP Headers](http-headers):
+Some headers tell browsers to be careful with a website. New websites get the first three, unless they send them themselves. **Use Safe Settings** in the security check adds them to a website that you already have. You can change them under [HTTP Headers](http-headers):
 
 - **X-Content-Type-Options** keeps a browser from treating a file as something else.
 - **Referrer-Policy** keeps the addresses of your pages away from other websites.

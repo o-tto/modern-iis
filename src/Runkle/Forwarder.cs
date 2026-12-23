@@ -27,6 +27,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     public void Replace(RoutingTable table)
     {
         _trusted = Visitor.ParseTrusted(table.TrustedProxies);
+        guard.Trust(_trusted);
         servers.Replace(table);
         var wanted = table.Sites.Where(s => s.ForwardTo is not null).Select(s => s.ForwardAuthority ?? "").Append("").ToHashSet(); // path rules use the public authorities
         // Not disposed: requests may still be using it.
@@ -76,6 +77,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     public async Task HandleAsync(HttpContext context)
     {
         var connection = context.Connection;
+        context.Response.OnStarting(NameServerAsync, context);
         if (context.Request.Path.StartsWithSegments("/.well-known/acme-challenge", out var token) && router.ChallengeAnswer(token.Value!.TrimStart('/')) is { } answer)
         {
             context.Response.ContentType = "application/octet-stream";
@@ -120,8 +122,16 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
                 Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 1), sent.Sent, Short(agent), Short(question < 0 ? referer : referer[..question])));
             var endless = context.Response.StatusCode == 101 || context.WebSockets.IsWebSocketRequest || context.Request.Method == "CONNECT"
                 || context.Response.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
-            meter.Add(site.SiteId, Stopwatch.GetElapsedTime(started), !endless);
+            meter.Add(site.SiteId, Stopwatch.GetElapsedTime(started), !endless, context.Response.StatusCode >= 500);
         }
+    }
+
+    /// <summary>Says who answers, instead of what the app was made with. The owner of the site can choose something else.</summary>
+    private static Task NameServerAsync(object state)
+    {
+        var context = (HttpContext)state;
+        if ((context.Items[typeof(SiteTraffic)] as SiteTraffic)?.ResponseHeaders.Keys.Contains("Server", StringComparer.OrdinalIgnoreCase) != true) context.Response.Headers.Server = "MIIS";
+        return Task.CompletedTask;
     }
 
     /// <summary>Marks a visitor who came through the service that shares a site for an hour, and so only seems to be on this computer.</summary>
@@ -153,6 +163,8 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
         }
         if (!guard.MayAsk(site.SiteId, visitor.Address, limits.RequestsPerMinute))
         {
+            // Even a refusal costs work, so whoever goes on far beyond the limit loses the connection.
+            if (guard.IsFlooding(site.SiteId, visitor.Address, limits.RequestsPerMinute)) { HangUp(context, visitor); return; }
             context.Response.Headers.RetryAfter = "60";
             await ErrorAsync(context, 429, "Too Many Requests", "You asked too much in a short time. Try again in a minute.");
             return;
@@ -163,9 +175,27 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
             if (context.Request.ContentLength > most) { await ErrorAsync(context, 413, "Content Too Large", $"This website takes at most {limits.UploadMegabytes} MB at once."); return; }
             if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = most;
         }
-        if (!guard.Enter(site.SiteId, limits.Connections)) { await ErrorAsync(context, 503, "Service Unavailable", "This website is too busy now."); return; }
-        try { await PassAsync(context, site, traffic, visitor, user); }
-        finally { guard.Leave(site.SiteId); }
+        if (!guard.EnterVisitor(site.SiteId, visitor.Address, limits.ConnectionsPerVisitor))
+        {
+            context.Response.Headers.RetryAfter = "5";
+            await ErrorAsync(context, 429, "Too Many Requests", "You asked too much at the same moment. Try again in a few seconds.");
+            return;
+        }
+        try
+        {
+            if (!guard.Enter(site.SiteId, limits.Connections)) { await ErrorAsync(context, 503, "Service Unavailable", "This website is too busy now."); return; }
+            try { await PassAsync(context, site, traffic, visitor, user); }
+            finally { guard.Leave(site.SiteId); }
+        }
+        finally { guard.LeaveVisitor(site.SiteId, visitor.Address, limits.ConnectionsPerVisitor); }
+    }
+
+    /// <summary>The connection of a trusted proxy also carries other visitors, so there only this request ends.</summary>
+    private static void HangUp(HttpContext context, Visitor visitor)
+    {
+        context.Response.StatusCode = 429; // for the log
+        if (Visitor.Of(context.Connection.RemoteIpAddress, new HeaderDictionary(), "", "", []).Address == visitor.Address && context.Features.Get<Microsoft.AspNetCore.Connections.Features.IConnectionLifetimeFeature>() is { } connection) connection.Abort();
+        else context.Abort();
     }
 
     private static string? RedirectFor(HttpContext context, SiteTraffic traffic, out bool permanent)
@@ -186,6 +216,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
 
     private async Task PassAsync(HttpContext context, SiteRoute site, SiteTraffic traffic, Visitor visitor, Holder user)
     {
+        if (traffic.MissingHeaders.Count > 0) context.Response.OnStarting(() => { AddMissing(context.Response.Headers, traffic); return Task.CompletedTask; });
         if (traffic.ResponseHeaders.Count > 0) context.Response.OnStarting(() => { SetHeaders(context.Response.Headers, traffic.ResponseHeaders); return Task.CompletedTask; });
         var rule = traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
         if (site.RedirectToHttps && !Marks.IsShared(context) && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
@@ -286,6 +317,17 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     private static void SetHeaders(IHeaderDictionary headers, IReadOnlyDictionary<string, string> wanted)
     {
         foreach (var (name, value) in wanted) if (value == "") headers.Remove(name); else headers[name] = value;
+    }
+
+    private static void AddMissing(IHeaderDictionary headers, SiteTraffic traffic)
+    {
+        foreach (var (name, value) in traffic.MissingHeaders)
+        {
+            if (traffic.ResponseHeaders.Keys.Contains(name, StringComparer.OrdinalIgnoreCase)) continue; // also when it was removed on purpose
+            // The newer way to say who may show the page inside another one.
+            if (name == "X-Frame-Options" && headers.ContentSecurityPolicy.Any(p => p?.Contains("frame-ancestors", StringComparison.OrdinalIgnoreCase) == true)) continue;
+            headers.TryAdd(name, value);
+        }
     }
 
     /// <summary>The same address on the https binding that fits this host name, or else on the first one.</summary>

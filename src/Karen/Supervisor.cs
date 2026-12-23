@@ -17,6 +17,7 @@ internal sealed partial class Supervisor : IHostedService
     private readonly ProxyManager _proxy;
     private readonly CertificateManager _certificates;
     private readonly TrafficHistory _traffic;
+    private readonly Machine _machine;
     private readonly Deployer _deployer;
     private readonly CancellationTokenSource _stopping = new();
     private Task _saving = Task.CompletedTask;
@@ -29,6 +30,7 @@ internal sealed partial class Supervisor : IHostedService
     {
         (_locations, _store, Accounts, Events) = (locations, store, accounts, events);
         _traffic = new(locations.Statistics);
+        _machine = new(locations.Data);
         _deployer = new(this, locations);
         _proxy = new(events, accounts, traffic => _traffic.Add(traffic, DateTimeOffset.Now), Hear);
         _requests = new(locations.Logs, id => store.Current.Sites.FirstOrDefault(s => s.Id == id)?.Name);
@@ -175,6 +177,18 @@ internal sealed partial class Supervisor : IHostedService
 
     private static bool IsInstalled(SiteConfig site) => site.Deployment is null || Directory.Exists(site.PhysicalPath);
     public Statistics Statistics(int site, StatisticsPeriod period) => _traffic.Describe(site, period, DateTimeOffset.Now);
+
+    public Overview Overview(StatisticsPeriod period)
+    {
+        long proxy = 0;
+        if (_proxy.Pid is { } pid) try { using var process = System.Diagnostics.Process.GetProcessById(pid); proxy = process.WorkingSet64; } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
+        return new([.. _store.Current.Sites.Select(s =>
+        {
+            var numbers = Statistics(s.Id, period);
+            return new SiteNumbers(s.Id, numbers.Requests, numbers.Milliseconds, numbers.Errors, _pools.GetValueOrDefault(s.ApplicationPool)?.Describe().Pid is null ? null : _caretaker.Load(s.ApplicationPool).LastOrDefault()?.Cpu);
+        })], _machine.Describe(proxy));
+    }
+
     public OutputLine[] Output(string pool) => FindPool(pool).Output.Recent();
     public LoadPoint[] Load(string pool) => _caretaker.Load(FindPool(pool).Config.Name);
     public ErrorGroup[] Errors(string pool) => FindPool(pool).Errors.List();
@@ -263,6 +277,7 @@ internal sealed partial class Supervisor : IHostedService
         if (request.Type == SiteType.Proxy)
         {
             site = new() { Id = id, Name = request.Name, PhysicalPath = "", ApplicationPool = "", Type = SiteType.Proxy, ForwardTo = request.ForwardTo.Trim(), ForwardAuthority = request.ForwardAuthority, Bindings = [request.Binding], AutoStart = request.StartImmediately };
+            if (request.SafeSettings) site = Safe(site);
             _traffic.Forget(id); _requests.Forget(id);
             await ApplyAsync(config with { Sites = [.. config.Sites, site] }, $"Added site '{site.Name}'");
             return site;
@@ -279,11 +294,14 @@ internal sealed partial class Supervisor : IHostedService
             var folder = FreeFolder(request.Name, config);
             site = site with { Type = SiteType.App, PhysicalPath = Path.Combine(_locations.Site(folder), "www"), Deployment = Clean(deployment) with { Folder = folder } };
         }
+        if (request.SafeSettings) site = Safe(site);
         var pool = new PoolConfig { Name = poolName, AutoStart = request.StartImmediately };
         _traffic.Forget(id); _requests.Forget(id);
         await ApplyAsync(config with { Sites = [.. config.Sites, site], ApplicationPools = [.. config.ApplicationPools, pool] }, $"Added site '{site.Name}'");
         return site;
     }
+
+    private static SiteConfig Safe(SiteConfig site) => site with { SafeHeaders = true, Limits = SafeSettings.LimitsFor(site.Type) };
 
     private static DeploymentConfig Clean(DeploymentConfig d) => d with { Repository = DeploymentConfig.FullAddress(d.Repository), Branch = d.Branch.Trim(), Project = d.Project.Trim().Replace('\\', '/').Trim('/') };
 

@@ -398,6 +398,7 @@ internal sealed class AddWebsiteDialog : Dialog
     private readonly BindingFields _binding;
     private readonly ComboBox _type = new() { ItemsSource = new[] { "Detect automatically", ".NET app", "Static files", "Node.js app", "Python app" }, SelectedIndex = 0, Width = 220 };
     private readonly CheckBox _start = new() { Content = "Start Website immediately", IsChecked = true };
+    private readonly CheckBox _safe = new() { Content = "Use safe settings (recommended)", IsChecked = true };
 
     public SaveResult? Result { get; private set; }
 
@@ -412,14 +413,22 @@ internal sealed class AddWebsiteDialog : Dialog
         var content = Ui.Column(8,
             Ui.Field("Physical path:", _path, "websites#path", "The folder that holds the finished website: the result of dotnet publish or npm run build, or the folder with index.html."),
             Ui.Field("Content type:", _type, "websites#type", "Whether the server starts an app or only sends files. Detect automatically is nearly always right."));
+        var safe = Ui.Note("");
         var pool = Ui.Field("Application pool:", _pool, "websites#pool");
-        void Update() => (content.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
+        void Update()
+        {
+            (content.IsVisible, _repository.IsVisible, _forward.IsVisible, pool.IsVisible) = (_source.SelectedIndex == 0, _source.SelectedIndex == 1, _source.SelectedIndex == 2, _source.SelectedIndex != 2);
+            safe.Text = "Shuts out attackers and limits what one visitor can ask. " + (_source.SelectedIndex == 2 ? "Adds safe headers that the other server does not send itself."
+                : _source.SelectedIndex == 0 && _type.SelectedIndex == 2 ? "Adds safe headers, and accepts no uploads." : "Adds safe headers that the website does not send itself.") + " You can change it later in Limits and HTTP Headers.";
+        }
         _source.SelectionChanged += (_, _) => Update();
+        _type.SelectionChanged += (_, _) => Update();
         Update();
         SetBody(Ui.Column(12,
             Ui.Column(3, Ui.Row(Ui.Field("Site name:", _name, "websites#name"), pool), Ui.Note("The name in this manager. Visitors do not see it.")),
             Group("Content", Ui.Column(8, Ui.Field("Where the website comes from:", _source, "websites#content"), content, _repository, _forward)),
             Group("Binding", _binding),
+            Ui.Column(2, Ui.Row(_safe, Help.Icon("security#new")), safe),
             Ui.Option(_start, "websites#start", "Turn this off when you want to finish the settings first.")));
         Opened += (_, _) => _name.Focus();
     }
@@ -444,6 +453,7 @@ internal sealed class AddWebsiteDialog : Dialog
             2 => new(name, "", binding, start, SiteType.Proxy, ForwardTo: _forward.Target, ForwardAuthority: _forward.Authority),
             _ => new(name, _path.Value, binding, start, _type.SelectedIndex switch { 1 => SiteType.App, 2 => SiteType.Static, 3 => SiteType.Node, 4 => SiteType.Python, _ => (SiteType?)null }),
         };
+        site = site with { SafeSettings = _safe.IsChecked == true };
         // A wrong name or a double binding is refused anyway; this is about what only shows when the site is visited.
         var found = (await _control.CheckNewAsync(site)).Where(i => i.Level != CheckLevel.Good).ToList();
         if (found.Count > 0 && !await MessageDialog.AskAsync(this, Title!, string.Join("\n\n", found.Select(i => $"{i.Title}: {i.Text}")) + "\n\nAdd the website anyway?")) throw new OperationCanceledException();

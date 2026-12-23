@@ -2,6 +2,17 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.6.0 {#v0-6-0}
+
+- The page of the server shows [all websites in one table](monitoring#overview), with their status, requests, response time, failures, processor and memory. Above it is how full and busy the computer is.
+- The page of a website shows [how visitors reach it](monitoring#diagram): the way of a request, and what is set up at every step.
+- New websites start with [safe settings](security#new) that fit their type. Websites that you already have do not change; **Security Check > Use Safe Settings** does the same for them.
+- **Limits** has a limit for [one visitor at the same moment](limits#visitor). A visitor who goes on far beyond the limit loses the connection.
+- One address can have at most 1000 open connections with the server. [Trusted proxies](trusted-proxies) are not counted.
+- The request logs of a website never take more than 1 GB together.
+- Old and unsafe versions of https (TLS 1.0 and 1.1) are refused on every system.
+- Visitors see `Server: MIIS`, and not what an app was made with.
+
 ## Version 0.5.1 {#v0-5-1}
 
 - On Linux, visitors now get every certificate that the issuer supplied. Without the last one, older phones and programs did not trust some websites with a Let's Encrypt certificate.

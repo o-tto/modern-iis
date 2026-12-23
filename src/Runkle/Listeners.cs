@@ -13,7 +13,7 @@ using ModernIIS.Becca;
 namespace ModernIIS.Runkle;
 
 /// <summary>Opens and closes ports as sites start and stop. Every port is its own server, so one failure cannot affect another.</summary>
-public sealed class Listeners(RequestDelegate handler, Certificates certificates) : IAsyncDisposable
+public sealed class Listeners(RequestDelegate handler, Certificates certificates, Guard guard) : IAsyncDisposable
 {
     private readonly Dictionary<(string Address, int Port, bool Https), WebApplication> _open = [];
 
@@ -81,6 +81,13 @@ public sealed class Listeners(RequestDelegate handler, Certificates certificates
         void Configure(ListenOptions listen)
         {
             listen.Protocols = https ? HttpProtocols.Http1AndHttp2 : HttpProtocols.Http1;
+            // Before https, because a handshake is the most expensive part of a connection.
+            listen.Use(next => async connection =>
+            {
+                if (guard.Connect((connection.RemoteEndPoint as IPEndPoint)?.Address) is not { } key) { connection.Abort(); return; }
+                try { await next(connection); }
+                finally { guard.Disconnect(key); }
+            });
             if (https) listen.UseHttps(certificates.Handshake);
         }
     }

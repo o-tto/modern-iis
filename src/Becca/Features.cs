@@ -43,8 +43,30 @@ public sealed record SiteLimits
     public int KilobytesPerSecond { get; init; }
     /// <summary>For one visitor.</summary>
     public int RequestsPerMinute { get; init; }
+    /// <summary>Requests at the same moment for one visitor, so that nobody can take all places.</summary>
+    public int ConnectionsPerVisitor { get; init; }
     /// <summary>Shuts an address out for a while after many wrong passwords or requests that only attackers make.</summary>
     public bool BlockAttackers { get; init; }
+}
+
+/// <summary>What a new site starts with. Sites that were there before keep what they have.</summary>
+public static class SafeSettings
+{
+    /// <summary>Headers for answers that do not have them yet. The app knows better, so what it sends itself always stays.</summary>
+    public static IReadOnlyDictionary<string, string> HeadersFor(SiteType type)
+    {
+        var headers = new Dictionary<string, string> { ["X-Content-Type-Options"] = "nosniff", ["Referrer-Policy"] = "strict-origin-when-cross-origin" };
+        // What another server shows can be meant for a page elsewhere, such as a chart.
+        if (type != SiteType.Proxy) headers["X-Frame-Options"] = "SAMEORIGIN";
+        return headers;
+    }
+
+    /// <summary>Wide enough for a busy page and for a few people behind one address.</summary>
+    public static SiteLimits LimitsFor(SiteType type) => new()
+    {
+        RequestsPerMinute = 1000, ConnectionsPerVisitor = 100, BlockAttackers = true,
+        UploadMegabytes = type == SiteType.Static ? 1 : 0, // files take no uploads; an app has a limit of its own
+    };
 }
 
 /// <summary>For static sites.</summary>

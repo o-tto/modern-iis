@@ -18,12 +18,28 @@ internal sealed class Dashboard : UserControl
 
     public StatisticsPeriod Period => _period;
 
+    private readonly TextBlock _machine = Ui.Text("");
+
+    /// <summary>How the computer is doing, only on the page of the server.</summary>
+    public void Show(MachineState? machine)
+    {
+        if (machine is not { MemoryTotal: > 0 } m) { _machine.Text = ""; return; }
+        List<string> parts = [$"Processor {m.Cpu:N0}%", $"Memory {Size(m.MemoryUsed)} of {Size(m.MemoryTotal)}", $"Proxy {m.ProxyMemory / 1024 / 1024:N0} MB"];
+        if (m.DiskTotal > 0) parts.Insert(2, $"Disk {Size(m.DiskFree)} free of {Size(m.DiskTotal)}");
+        _machine.Text = string.Join("     ", parts);
+        // Almost full: a server without room cannot save or log anything.
+        _machine.Foreground = Brush.Parse(m.MemoryUsed > m.MemoryTotal * 0.95 || m.DiskTotal > 0 && m.DiskFree < Math.Min(m.DiskTotal * 0.05, 5e9) ? "#A80000" : "#222222");
+
+        static string Size(long bytes) => bytes >= 1e12 ? $"{bytes / 1024.0 / 1024 / 1024 / 1024:N1} TB" : bytes >= 1e10 ? $"{bytes / 1024.0 / 1024 / 1024:N0} GB" : $"{bytes / 1024.0 / 1024 / 1024:N1} GB";
+    }
+
     public Dashboard(Action changed)
     {
         var choice = new ComboBox { ItemsSource = new[] { "Last minute", "Last hour", "Last day", "Last week" }, SelectedIndex = (int)_period, Width = 120 };
         choice.SelectionChanged += (_, _) => { _period = (StatisticsPeriod)choice.SelectedIndex; changed(); };
         var charts = new Grid { ColumnDefinitions = new("*,12,*"), Children = { _requests, _times.At(0, 2) } };
-        Content = Ui.Column(6, Ui.Row(Ui.Text("Show:"), choice, _empty), charts);
+        Content = Ui.Column(6, Ui.Row(Ui.Text("Show:"), choice, _empty, _machine), charts);
+        _machine.Margin = new Thickness(14, 0, 0, 0);
         Margin = new Thickness(0, 6, 0, 12);
     }
 
@@ -34,7 +50,8 @@ internal sealed class Dashboard : UserControl
             _requests.Show([.. statistics.Points.Select(p => (double?)p.Requests)], statistics.Start, statistics.StepSeconds, statistics.Requests);
             _times.Show([.. statistics.Points.Select(p => p.Milliseconds)], statistics.Start, statistics.StepSeconds, statistics.Milliseconds);
         }
-        _empty.Text = statistics is { Requests: 0 } ? "No requests in this period." : "";
+        _empty.Text = statistics is { Requests: 0 } ? "No requests in this period." : statistics is { Errors: > 0 } ? $"{statistics.Errors:N0} failed." : "";
+        _empty.Foreground = Brush.Parse(statistics is { Errors: > 0 } ? "#A80000" : "#555555");
     }
 
     private static string Duration(double ms) => ms >= 10_000 ? (ms / 1000).ToString("N0") + " s" : ms >= 1000 ? (ms / 1000).ToString("N1") + " s" : ms.ToString(ms >= 10 || ms == 0 ? "N0" : "N1") + " ms";

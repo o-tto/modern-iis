@@ -58,7 +58,7 @@ public static partial class ConfigValidator
         if (site.SignIn.Providers.Count > 0 && site.SignIn.People.Count == 0) errors.Add($"{name}: enter who may sign in.");
         foreach (var path in site.SignIn.OpenPaths.Where(p => !IsPath(p) || p == "/")) errors.Add($"{name}: '{path}' is not a path such as /health.");
         var limits = site.Limits;
-        if (limits.UploadMegabytes < 0 || limits.Connections < 0 || limits.KilobytesPerSecond < 0 || limits.RequestsPerMinute < 0) errors.Add($"{name}: a limit cannot be below 0.");
+        if (limits.UploadMegabytes < 0 || limits.Connections < 0 || limits.KilobytesPerSecond < 0 || limits.RequestsPerMinute < 0 || limits.ConnectionsPerVisitor < 0) errors.Add($"{name}: a limit cannot be below 0.");
         if (site.Files.StartPage.Trim() == "" || site.Files.StartPage.Any(c => char.IsControl(c) || c is '/' or '\\' or ':')) errors.Add($"{name}: the start page must be the name of a file, such as index.html.");
         foreach (var (extension, type) in site.Files.Types)
             if (extension.Length < 2 || extension[0] != '.' || extension[1..].Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) || !System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(type, out _)) errors.Add($"{name}: '{extension} {type}' is not a file type. Use something like .glb model/gltf-binary.");

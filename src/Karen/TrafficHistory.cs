@@ -61,7 +61,7 @@ internal sealed class TrafficHistory
                 foreach (var (step, traffic) in row)
                     if (step >= first && step < first + count) points[step - first] = traffic;
         var total = points.Aggregate((a, b) => a + b);
-        return new(DateTimeOffset.FromUnixTimeSeconds(first * seconds), seconds, total.Requests, Average(total), [.. points.Select(p => new StatisticsPoint(p.Requests, Average(p)))]);
+        return new(DateTimeOffset.FromUnixTimeSeconds(first * seconds), seconds, total.Requests, Average(total), [.. points.Select(p => new StatisticsPoint(p.Requests, Average(p)))], total.Errors);
 
         static double? Average(Traffic t) => t.Timed == 0 ? null : t.Milliseconds / t.Timed;
     }

@@ -149,13 +149,16 @@ internal sealed class HeadersDialog : Dialog
     private readonly ControlClient _control;
     private readonly SiteConfig _site;
     private readonly TextBox _response, _request;
+    private readonly CheckBox _safe;
 
     public HeadersDialog(ControlClient control, SiteConfig site) : base("HTTP Headers", 520, help: "http-headers")
     {
         (_control, _site) = (control, site);
         _response = Box(site.ResponseHeaders, "X-Frame-Options: SAMEORIGIN");
         _request = Box(site.RequestHeaders, "X-Environment: production");
+        _safe = new() { Content = "Add safe headers", IsChecked = site.SafeHeaders };
         SetBody(Ui.Column(12,
+            Ui.Option(_safe, "http-headers#safe", $"Only when the website does not send them itself: {string.Join(", ", SafeSettings.HeadersFor(site.Type).Keys)}."),
             Ui.Text("Enter one header per line, in the form Name: value. Leave the value empty to remove a header, for example \"Server:\"."),
             Ui.Field("Sent to visitors:", _response, "http-headers#response", "Added to every answer. Browsers use these, for example to protect visitors."),
             Ui.Field("Sent to the app or the other server:", _request, "http-headers#request", "Added to every request, before the app gets it.")));
@@ -175,7 +178,7 @@ internal sealed class HeadersDialog : Dialog
         return headers;
     }
 
-    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { ResponseHeaders = Read(_response), RequestHeaders = Read(_request) });
+    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { SafeHeaders = _safe.IsChecked == true, ResponseHeaders = Read(_response), RequestHeaders = Read(_request) });
 }
 
 internal sealed class AddressesDialog : Dialog

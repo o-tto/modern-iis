@@ -18,7 +18,7 @@ using var signIn = new SignIn(router, guard);
 using var forwarder = new Forwarder(router, services.GetRequiredService<IHttpForwarder>(), meter, servers, guard, signIn);
 servers.ClientFor = forwarder.RemoteClient;
 var certificates = new Certificates(router);
-await using var listeners = new Listeners(forwarder.HandleAsync, certificates);
+await using var listeners = new Listeners(forwarder.HandleAsync, certificates, guard);
 await using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
 using var input = new StreamReader(Console.OpenStandardInput());
 

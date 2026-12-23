@@ -112,6 +112,7 @@ internal static class ControlApi
         app.MapPut("/github-token", (GitHubToken token) => supervisor.SetGitHubToken(token.Token));
         app.MapPut("/trusted-proxies", (string[] addresses) => supervisor.UpdateTrustedProxiesAsync(addresses));
         app.MapGet("/statistics/{site:int}/{period}", (int site, StatisticsPeriod period) => supervisor.Statistics(site, period));
+        app.MapGet("/overview/{period}", (StatisticsPeriod period) => supervisor.Overview(period));
         app.MapPost("/shutdown", (HttpContext context) =>
         {
             context.Response.OnCompleted(() => { stop(); return Task.CompletedTask; });

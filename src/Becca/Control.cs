@@ -39,7 +39,14 @@ public enum StatisticsPeriod { Minute, Hour, Day, Week }
 /// <param name="Milliseconds">The average, or null when nothing was measured.</param>
 public sealed record StatisticsPoint(long Requests, double? Milliseconds);
 /// <param name="Start">When the first point begins; every next one is a step later.</param>
-public sealed record Statistics(DateTimeOffset Start, double StepSeconds, long Requests, double? Milliseconds, IReadOnlyList<StatisticsPoint> Points);
+public sealed record Statistics(DateTimeOffset Start, double StepSeconds, long Requests, double? Milliseconds, IReadOnlyList<StatisticsPoint> Points, long Errors = 0);
+
+/// <summary>How every website and the computer are doing, for one look.</summary>
+public sealed record Overview(IReadOnlyList<SiteNumbers> Sites, MachineState Machine);
+/// <param name="Cpu">Of its process, in percent of the whole computer. Null when it has none.</param>
+public sealed record SiteNumbers(int SiteId, long Requests, double? Milliseconds, long Errors, double? Cpu);
+/// <param name="Cpu">In percent. The rest is in bytes, and 0 when it is not known.</param>
+public sealed record MachineState(double Cpu, long MemoryUsed, long MemoryTotal, long DiskFree, long DiskTotal, long ProxyMemory);
 
 /// <param name="Account">The user that the app runs as.</param>
 public sealed record PoolState(
@@ -77,7 +84,7 @@ public sealed record SecretValue(string Value);
 public sealed record OutputLine(DateTimeOffset Time, bool IsError, string Text);
 /// <param name="Type">Null looks at the folder to find out.</param>
 public sealed record NewSite(string Name, string PhysicalPath, BindingConfig Binding, bool StartImmediately, SiteType? Type = null,
-    DeploymentConfig? Deployment = null, string ForwardTo = "", string ForwardAuthority = "");
+    DeploymentConfig? Deployment = null, string ForwardTo = "", string ForwardAuthority = "", bool SafeSettings = false);
 /// <param name="Warning">Set when the site was saved but its folder does not hold an app that can run.</param>
 public sealed record SaveResult(int SiteId, string? Warning);
 /// <param name="File">A .pfx or .p12 file, or a PEM file with the key in it.</param>
@@ -210,6 +217,7 @@ public sealed class ControlClient : IDisposable
 
     /// <param name="site">0 for the whole server.</param>
     public Task<Statistics> GetStatisticsAsync(int site, StatisticsPeriod period) => Send<Statistics>(HttpMethod.Get, $"statistics/{site}/{period}");
+    public Task<Overview> GetOverviewAsync(StatisticsPeriod period) => Send<Overview>(HttpMethod.Get, $"overview/{period}");
     public Task UpdateTrustedProxiesAsync(IReadOnlyList<string> addresses) => Send<object>(HttpMethod.Put, "trusted-proxies", addresses);
 
     /// <summary>Asks the server to stop, and waits until its process has ended. Sites get time to finish their requests.</summary>

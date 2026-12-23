@@ -1,5 +1,20 @@
 # Monitoring
 
+## All websites at once {#overview}
+
+The page of the server shows every website in one table. **Requests**, **Average** and **Failed** are about the period that you choose with **Show**. **CPU** and **Memory** are what its process uses now; a reverse proxy has no process of its own. Double-click a website to open it.
+
+- Red: the website has failed, or visitors cannot reach it.
+- Yellow: some requests failed (status 500 or higher), or the maintenance page is on.
+
+Next to **Show** is how busy and full the computer is. The text turns red when the memory or the disk is almost full. **Proxy** is the memory of the part that receives all visitors.
+
+## How visitors reach a website {#diagram}
+
+The page of a website shows the way of a request: the addresses that visitors use, what the server checks, and the app, files or other server that gives the answer. A ✓ is switched on, and a – is not. Above the arrows are the number of requests, and the average response time or the [path](path-rules).
+
+A green arrow works. A grey one is stopped, and a red one leads to something that does not answer.
+
 ## Requests and response time {#charts}
 
 The charts on the page of the server count all websites together; those on the page of a website count only that one. Choose the period with **Show**, and point at a line to read a value.

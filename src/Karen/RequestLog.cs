@@ -10,6 +10,7 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
 {
     private const int KeptDays = 30, Recent = 500, MaxPaths = 500;
     private const long MaxFile = 200L * 1024 * 1024; // per site and day, so that an attack does not fill the disk
+    private const long MaxAll = 1024L * 1024 * 1024; // per site, for all days together
     private readonly Lock _lock = new();
     private readonly Dictionary<int, SiteLog> _sites = [];
 
@@ -64,7 +65,7 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
             var home = FolderOf(entries.Key);
             // Addresses of visitors are personal, so nobody else on this computer may read them.
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(home); else Directory.CreateDirectory(home, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            foreach (var old in Directory.GetFiles(home, "*.log").OrderDescending().Skip(KeptDays)) File.Delete(old);
+            CleanUp(home, KeptDays, MaxAll);
             var file = Path.Combine(home, $"{today:yyyy-MM-dd}.log");
             site.Written = File.Exists(file) ? new FileInfo(file).Length : 0;
             (site.Day, site.Full) = (today, false);
@@ -79,6 +80,13 @@ internal sealed class RequestLog(string folder, Func<int, string?> nameOf) : IDi
             site.Written += line.Length + 1;
         }
         site.Writer.Flush();
+    }
+
+    /// <summary>Keeps the newest files. The names are dates, so they sort by age.</summary>
+    internal static void CleanUp(string folder, int days, long size)
+    {
+        foreach (var file in new DirectoryInfo(folder).GetFiles("*.log").OrderByDescending(f => f.Name, StringComparer.Ordinal).Select((f, i) => (File: f, Index: i)))
+            if (file.Index >= days || (size -= file.File.Length) < 0) file.File.Delete();
     }
 
     /// <summary>A visitor chooses this text, so it must not be able to add a line or a column.</summary>

@@ -172,7 +172,7 @@ internal sealed class LimitsDialog : Dialog
 {
     private readonly ControlClient _control;
     private readonly SiteConfig _site;
-    private readonly TextBox _upload, _connections, _speed, _requests;
+    private readonly TextBox _upload, _connections, _speed, _requests, _visitor;
     private readonly CheckBox _attackers;
 
     public LimitsDialog(ControlClient control, SiteConfig site) : base("Limits", 480, help: "limits")
@@ -180,16 +180,18 @@ internal sealed class LimitsDialog : Dialog
         (_control, _site) = (control, site);
         var l = site.Limits;
         (_upload, _connections, _speed, _requests) = (Read.Box(l.UploadMegabytes), Read.Box(l.Connections), Read.Box(l.KilobytesPerSecond), Read.Box(l.RequestsPerMinute));
+        _visitor = Read.Box(l.ConnectionsPerVisitor);
         _attackers = new() { Content = "Shut out attackers", IsChecked = l.BlockAttackers };
         SetBody(Ui.Column(12, Ui.Text("A limit of 0 means that there is no limit."),
             PoolSettingsDialog.Limit("Largest upload (MB)", _upload, "limits#upload", "Bigger requests are refused before the app gets them."),
             PoolSettingsDialog.Limit("Requests per minute for one visitor", _requests, "limits#requests", "One page can be many requests. For a website that people visit, use at least 300."),
+            PoolSettingsDialog.Limit("At the same moment for one visitor", _visitor, "limits#visitor", "Keeps one visitor from taking all places. 100 is enough for any page."),
             PoolSettingsDialog.Limit("Requests at the same moment", _connections, "limits#connections", "For all visitors together. The rest gets \"Service Unavailable\"."),
             PoolSettingsDialog.Limit("Speed for all visitors (KB per second)", _speed, "limits#speed", "Keeps large downloads from filling your internet connection."),
             Ui.Option(_attackers, "limits#attackers", "An address that keeps looking for weak spots, or guessing passwords, cannot visit this website for an hour.")));
     }
 
-    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { Limits = new() { UploadMegabytes = Read.Number(_upload), Connections = Read.Number(_connections), KilobytesPerSecond = Read.Number(_speed), RequestsPerMinute = Read.Number(_requests), BlockAttackers = _attackers.IsChecked == true } });
+    protected override Task SaveAsync() => _control.UpdateSiteAsync(_site with { Limits = new() { UploadMegabytes = Read.Number(_upload), Connections = Read.Number(_connections), KilobytesPerSecond = Read.Number(_speed), RequestsPerMinute = Read.Number(_requests), ConnectionsPerVisitor = Read.Number(_visitor), BlockAttackers = _attackers.IsChecked == true } });
 }
 
 internal sealed class StaticFilesDialog : Dialog

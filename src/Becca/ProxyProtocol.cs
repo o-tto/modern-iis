@@ -15,6 +15,8 @@ public sealed record SiteTraffic(ForwardingConfig Forwarding, IReadOnlyList<Path
     public SignInConfig SignIn { get; init; } = new();
     public SiteLimits Limits { get; init; } = new();
     public MaintenanceConfig Maintenance { get; init; } = new();
+    /// <summary>Only for answers that do not have them.</summary>
+    public IReadOnlyDictionary<string, string> MissingHeaders { get; init; } = new Dictionary<string, string>();
     /// <summary>The HTML itself, because the proxy cannot read the files of a site.</summary>
     public IReadOnlyDictionary<int, string> ErrorPages { get; init; } = new Dictionary<int, string>();
 
@@ -22,6 +24,7 @@ public sealed record SiteTraffic(ForwardingConfig Forwarding, IReadOnlyList<Path
     public static SiteTraffic Of(SiteConfig site) => new(site.Forwarding, site.PathRules, site.ResponseHeaders, site.RequestHeaders, site.AllowedAddresses)
     {
         BlockedAddresses = site.BlockedAddresses, Redirects = site.Redirects, SignIn = site.SignIn, Limits = site.Limits, Maintenance = site.Maintenance,
+        MissingHeaders = site.SafeHeaders ? SafeSettings.HeadersFor(site.Type) : new Dictionary<string, string>(),
     };
 }
 
@@ -63,8 +66,9 @@ public sealed record ProxyMessage(RoutingReport? Routing = null, IReadOnlyDictio
 /// <param name="FailedPorts">Ports that could not be opened, with the reason.</param>
 public sealed record RoutingReport(long Version, IReadOnlyDictionary<int, string> FailedPorts, bool ListenersReady);
 
+/// <param name="Errors">Answers with status 500 and higher.</param>
 /// <param name="Timed">Requests that count for the average. WebSockets and event streams stay open for as long as a page does.</param>
-public readonly record struct Traffic(long Requests, long Timed, double Milliseconds)
+public readonly record struct Traffic(long Requests, long Timed, double Milliseconds, long Errors = 0)
 {
-    public static Traffic operator +(Traffic a, Traffic b) => new(a.Requests + b.Requests, a.Timed + b.Timed, a.Milliseconds + b.Milliseconds);
+    public static Traffic operator +(Traffic a, Traffic b) => new(a.Requests + b.Requests, a.Timed + b.Timed, a.Milliseconds + b.Milliseconds, a.Errors + b.Errors);
 }

@@ -130,8 +130,15 @@ public sealed partial class MainWindow
     {
         var found = await _control.CheckSecurityAsync(config.Id);
         var missing = SafeHeaders.Where(h => found.Any(i => i.Title == h.Name && i.Level != CheckLevel.Good)).ToList();
-        await ShowCheckAsync("Security Check - " + config.Name, "No weak spots were found by this check.", "security#check", Task.FromResult(found), missing.Count == 0 ? null : "Add Safe Headers",
-            () => _control.UpdateSiteAsync(config with { ResponseHeaders = config.ResponseHeaders.Concat(missing.Select(h => KeyValuePair.Create(h.Name, h.Value))).DistinctBy(h => h.Key, StringComparer.OrdinalIgnoreCase).ToDictionary() }));
+        var (l, safe) = (config.Limits, SafeSettings.LimitsFor(config.Type));
+        var open = !l.BlockAttackers || l.RequestsPerMinute == 0 || l.ConnectionsPerVisitor == 0;
+        await ShowCheckAsync("Security Check - " + config.Name, "No weak spots were found by this check.", "security#check", Task.FromResult(found), missing.Count == 0 && !open ? null : "Use Safe Settings", () =>
+        {
+            // The headers that every new website gets are only added when the app does not send them. The others are chosen here.
+            var standard = SafeSettings.HeadersFor(config.Type);
+            var own = config.ResponseHeaders.Concat(missing.Where(h => !standard.ContainsKey(h.Name)).Select(h => KeyValuePair.Create(h.Name, h.Value))).DistinctBy(h => h.Key, StringComparer.OrdinalIgnoreCase).ToDictionary();
+            return _control.UpdateSiteAsync(config with { SafeHeaders = true, ResponseHeaders = own, Limits = l with { BlockAttackers = true, RequestsPerMinute = l.RequestsPerMinute > 0 ? l.RequestsPerMinute : safe.RequestsPerMinute, ConnectionsPerVisitor = l.ConnectionsPerVisitor > 0 ? l.ConnectionsPerVisitor : safe.ConnectionsPerVisitor } });
+        });
     }
 
     private async Task ShareAsync(SiteConfig config)

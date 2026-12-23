@@ -8,9 +8,9 @@ public sealed class Meter
     private readonly Lock _lock = new();
     private Dictionary<int, Traffic> _traffic = [];
 
-    public void Add(int site, TimeSpan duration, bool timed)
+    public void Add(int site, TimeSpan duration, bool timed, bool failed)
     {
-        lock (_lock) _traffic[site] = _traffic.GetValueOrDefault(site) + new Traffic(1, timed ? 1 : 0, timed ? duration.TotalMilliseconds : 0);
+        lock (_lock) _traffic[site] = _traffic.GetValueOrDefault(site) + new Traffic(1, timed ? 1 : 0, timed ? duration.TotalMilliseconds : 0, failed ? 1 : 0);
     }
 
     private const int MaxEntries = 2000; // per second, so that an attack cannot fill the memory

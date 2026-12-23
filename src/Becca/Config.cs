@@ -49,6 +49,9 @@ public sealed record SiteConfig
     /// <summary>Added to every answer. An empty value removes the header.</summary>
     public IReadOnlyDictionary<string, string> ResponseHeaders { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>Adds the headers of <see cref="ModernIIS.Becca.SafeSettings"/> to answers that do not have them.</summary>
+    public bool SafeHeaders { get; init; }
+
     /// <summary>Added to every request before the app or the other server gets it. An empty value removes the header.</summary>
     public IReadOnlyDictionary<string, string> RequestHeaders { get; init; } = new Dictionary<string, string>();
 

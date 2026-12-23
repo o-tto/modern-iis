@@ -4,6 +4,10 @@ Headers are extra lines that browsers and servers send along with every request 
 
 Enter one header per line, in the form `Name: value`. Leave the value empty to remove a header, for example `Server:`.
 
+## Safe headers {#safe}
+
+**Add safe headers** adds a few headers that protect visitors, but only to answers that do not have them. What the app sends itself always stays, and so does what you enter below. See [Security](security#headers) for what they do.
+
 ## Sent to visitors {#response}
 
 Added to every answer of this website. When the app sends the same header, yours replaces it. Examples:

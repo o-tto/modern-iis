@@ -38,6 +38,51 @@ public sealed class Guard
     /// <summary>False when this visitor asks more than the limit in a minute.</summary>
     public bool MayAsk(int site, string address, int perMinute) => perMinute == 0 || Raise(_requests, (site, Key(address)), 1, TimeSpan.FromMinutes(1)) <= perMinute;
 
+    /// <summary>True for a visitor who does not stop, long after being refused.</summary>
+    public bool IsFlooding(int site, string address, int perMinute) => _requests.TryGetValue((site, Key(address)), out var count) && Volatile.Read(ref count.Value) > Math.Max(perMinute * 3L, 1000);
+
+    private readonly ConcurrentDictionary<(int Site, string Address), int> _visitors = new();
+
+    /// <summary>False when this visitor already has the most requests that are allowed at the same moment.</summary>
+    public bool EnterVisitor(int site, string address, int most)
+    {
+        if (most == 0) return true;
+        if (_visitors.AddOrUpdate((site, Key(address)), 1, (_, n) => n + 1) <= most) return true;
+        LeaveVisitor(site, address, most);
+        return false;
+    }
+
+    /// <param name="most">The same as on entering, because the limit can change in between.</param>
+    public void LeaveVisitor(int site, string address, int most)
+    {
+        if (most == 0) return;
+        var key = (site, Key(address));
+        if (_visitors.AddOrUpdate(key, 0, (_, n) => n - 1) <= 0) _visitors.TryRemove(new KeyValuePair<(int, string), int>(key, 0));
+    }
+
+    // Far more than people need. Without it, one address could take the memory of the server with connections that do nothing.
+    private const int MaxConnections = 1000;
+    private readonly ConcurrentDictionary<string, int> _connections = new();
+    private volatile IReadOnlyList<IPNetwork> _trusted = [];
+    public void Trust(IReadOnlyList<IPNetwork> proxies) => _trusted = proxies;
+
+    /// <summary>The key to give back when the connection ends, "" for who is never refused, or null when there are too many.</summary>
+    public string? Connect(IPAddress? from)
+    {
+        if (from is null) return "";
+        if (from.IsIPv4MappedToIPv6) from = from.MapToIPv4();
+        if (IPAddress.IsLoopback(from) || _trusted.Any(n => n.Contains(from))) return "";
+        var key = Key(from.ToString());
+        if (_connections.AddOrUpdate(key, 1, (_, n) => n + 1) <= MaxConnections) return key;
+        Disconnect(key);
+        return null;
+    }
+
+    public void Disconnect(string key)
+    {
+        if (key != "" && _connections.AddOrUpdate(key, 0, (_, n) => n - 1) <= 0) _connections.TryRemove(new KeyValuePair<string, int>(key, 0));
+    }
+
     /// <summary>Holds for every site with a password, because guessing would otherwise be a matter of time.</summary>
     public bool MayTryPassword(string address) => !_wrong.TryGetValue(Key(address), out var count) || count.Until < Environment.TickCount64 || Volatile.Read(ref count.Value) < WrongPasswords;
 

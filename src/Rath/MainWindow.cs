@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     }
 
     private sealed record SiteRow(int Id, string Name, string Status, string Binding, string Path);
+    private sealed record OverviewRow(int Id, string Name, string Status, string Requests, string Average, string Errors, string Cpu, string Memory, string Kind, string Address);
     private sealed record PoolRow(string Name, string Status, string Process, string ProcessName, string Memory, string Identity, string Site, int Failures);
     private sealed record CertificateRow(string Name, string Hosts, string IssuedBy, string Expires, string Status);
     private sealed record HistoryRow(string Id, string Time, string Description);
@@ -62,6 +63,10 @@ public sealed partial class MainWindow : Window
     private ComponentsPage? _components;
     private StatusPanel? _siteStatus;
     private Statistics? _statistics;
+    private Overview? _overview;
+    private TrafficDiagram? _diagram;
+    private DataGrid? _table;
+    private List<OverviewRow> _tableRows = [];
     private readonly bool _startServer;
     private string _logVersion = "latest";
     private bool _selectingInCode;
@@ -80,8 +85,8 @@ public sealed partial class MainWindow : Window
         _server = Local;
         _location = new("server", 0, _server);
         Title = "Modern Integrated Internet Services (IIS) Manager";
-        Width = 1100;
-        Height = 680;
+        Width = 1240;
+        Height = 760;
         MinWidth = 760;
         MinHeight = 420;
         _back = Ui.Navigation("back", "Back", () => Travel(_past, _future));
@@ -319,6 +324,8 @@ public sealed partial class MainWindow : Window
         _deployments = _location.Page == "deployments" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentsAsync(_location.SiteId) : [];
         _log = _location.Page == "deploylog" && CurrentSite?.Deployment is not null ? await _control.GetDeploymentLogAsync(_location.SiteId, _logVersion) : [];
         _statistics = _dashboard is not null ? await _control.GetStatisticsAsync(_location.SiteId, _dashboard.Period) : null;
+        // A server that still has another version may not know this question.
+        _overview = _table is not null && _state?.Version == Release.Own.ToString() ? await _control.GetOverviewAsync(_dashboard!.Period) : null;
         await LoadToolsAsync();
     }
 
@@ -334,6 +341,7 @@ public sealed partial class MainWindow : Window
         _dashboard = null;
         _siteStatus = null;
         _statistics = null;
+        (_overview, _diagram, _table, _tableRows) = (null, null, null, []);
         _rows = Array.Empty<object>();
         (_output, _history, _deployments, _log, _requests, _slowest, _errors) = ([], [], [], [], [], [], []); // of the page before
         _body.Content = ToolPage() ?? _location.Page switch
@@ -385,7 +393,9 @@ public sealed partial class MainWindow : Window
         UpdateHeading();
         if (_list is not null) UpdateList();
         _dashboard?.Show(_statistics);
-        if (CurrentSite is { } site) _siteStatus?.Show(site, PoolOf(site), _output);
+        _dashboard?.Show(_overview?.Machine);
+        if (_table is not null) UpdateTable();
+        if (CurrentSite is { } site) { _siteStatus?.Show(site, PoolOf(site), _output); _diagram?.Show(site, PoolOf(site), _state!, _statistics); }
         LookEvery(_siteStatus is { IsBusy: true } ? 300 : 1000);
         _components?.Show(_state);
         UpdateActions();
@@ -409,11 +419,41 @@ public sealed partial class MainWindow : Window
     {
         _dashboard = new Dashboard(() => _ = RefreshAsync());
         var page = Ui.Column(0, Group("Overview"), _dashboard);
-        if (_location.Page == "site") page.Children.InsertRange(0, [Group("Status"), _siteStatus = new StatusPanel(_control, _location.SiteId)]);
+        if (_location.Page == "site") page.Children.InsertRange(0, [Group("Status"), _siteStatus = new StatusPanel(_control, _location.SiteId), Group("How visitors reach it"), _diagram = new TrafficDiagram()]);
+        else if (_location.Page == "server") page.Children.AddRange([Group("Websites"), Table()]);
         foreach (var (title, features) in groups) page.Children.AddRange([Group(title), FeatureList(features)]);
         return new ScrollViewer { Content = page };
 
         static Border Group(string title) => new() { Background = Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = Ui.Text(title, bold: true, color: "#1E395B") };
+    }
+
+    /// <summary>All websites with their numbers, for the page of the server.</summary>
+    private DataGrid Table()
+    {
+        _table = Ui.List(("Name", "Name", 125), ("Status", "Status", 80), ("Requests", "Requests", 72), ("Average", "Average", 68), ("Failed", "Errors", 55), ("CPU", "Cpu", 50), ("Memory", "Memory", 66), ("Type", "Kind", 92), ("Address", "Address", 0));
+        (_table.MaxHeight, _table.Margin) = (420, new Thickness(0, 6, 0, 12));
+        _table.DoubleTapped += (_, e) => { if (_table?.SelectedItem is OverviewRow row && e.Source is Visual source && source.FindAncestorOfType<DataGridRow>(includeSelf: true) is not null) Go(new("site", row.Id)); };
+        // The rows are used again for other data, so every one is set.
+        _table.LoadingRow += (_, e) => e.Row.Background = e.Row.DataContext is not OverviewRow r ? Brushes.Transparent : r.Status is "Failed" or "Problem" ? Failed : r.Errors is not ("" or "0") || r.Status is "Maintenance" ? Wrong : Brushes.Transparent;
+        return _table;
+    }
+
+    private void UpdateTable()
+    {
+        if (_state is null || _table is null) return;
+        var rows = _state.Sites.OrderBy(s => s.Config.Name, StringComparer.OrdinalIgnoreCase).Select(s =>
+        {
+            var (pool, numbers) = (PoolOf(s), _overview?.Sites.FirstOrDefault(n => n.SiteId == s.Config.Id));
+            var state = s.State == RunState.Started && pool is not null ? pool.State : s.State;
+            var status = s.Deployment?.Step is not null ? "Updating" : state == RunState.Started && s.Problem is not null ? "Problem" : state == RunState.Started && s.Config.Maintenance.On ? "Maintenance" : state.ToString();
+            return new OverviewRow(s.Config.Id, s.Config.Name, status, numbers?.Requests.ToString("N0") ?? "", numbers?.Milliseconds is { } ms ? Duration(ms) : "", numbers?.Errors.ToString("N0") ?? "",
+                numbers?.Cpu is { } cpu ? $"{cpu:N0}%" : "", pool?.Pid is null ? "" : $"{pool.MemoryBytes / 1024 / 1024:N0} MB", TrafficDiagram.KindOf(s.Config),
+                string.Join(", ", s.Config.Bindings.Select(b => b.Host == "" ? $"{b.Protocol} on port {b.Port}" : Ui.Address(b).GetLeftPart(UriPartial.Authority)).Distinct()));
+        }).ToList();
+        if (_tableRows.SequenceEqual(rows)) return;
+        var selected = (_table.SelectedItem as OverviewRow)?.Id;
+        _table.ItemsSource = _tableRows = rows;
+        _table.SelectedItem = rows.FirstOrDefault(r => r.Id == selected);
     }
 
     private ListBox FeatureList(Feature[] features)

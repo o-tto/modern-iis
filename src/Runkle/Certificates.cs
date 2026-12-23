@@ -63,7 +63,7 @@ public sealed class Certificates(Router router)
             var name = router.CertificateFor(local.Address, local.Port, context.ClientHelloInfo.ServerName);
             if (name is null || !_loaded.TryGetValue(name, out var certificate))
                 throw new AuthenticationException($"No certificate for '{context.ClientHelloInfo.ServerName}'.");
-            return ValueTask.FromResult(new SslServerAuthenticationOptions { ServerCertificateContext = certificate.Context, ApplicationProtocols = Protocols });
+            return ValueTask.FromResult(new SslServerAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13, ServerCertificateContext = certificate.Context, ApplicationProtocols = Protocols });
         },
     };
 }

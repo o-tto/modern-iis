@@ -153,6 +153,7 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
                 seen = true;
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { }
+        if (site.SafeHeaders) foreach (var (name, value) in SafeSettings.HeadersFor(site.Type)) headers.TryAdd(name, value);
         if (!seen) items.Add(Warn("Headers", "The site does not answer now, so only the headers of the settings are checked."));
         foreach (var (name, why) in new[]
         {
@@ -170,6 +171,7 @@ internal sealed class SiteChecker(Supervisor supervisor, Func<Task<string?>> pub
         if (site.Type != SiteType.Proxy) items.Add(ownAccounts ? Good("User", $"The site runs as {pool?.Account}.") : Warn("User", "The site runs as you, with all your rights. Install Modern IIS to give every site its own user.", "security#users"));
         if (site.SignIn.IsOn && !secure && !site.Bindings.All(OnlyHere)) items.Add(Bad("Sign-in", "Passwords travel over http, where others on the way can read them. Add an https binding.", "sign-in#https"));
         if (!site.Limits.BlockAttackers) items.Add(Warn("Attackers", "Addresses that look for weak spots are not shut out. Switch this on in Limits.", "limits#attackers"));
+        if (site.Limits.RequestsPerMinute == 0 || site.Limits.ConnectionsPerVisitor == 0) items.Add(Warn("Limits", "One visitor can ask as much as they want, and so keep others out. Set the limits for one visitor in Limits.", "limits#requests"));
         return [.. items];
     }
 
