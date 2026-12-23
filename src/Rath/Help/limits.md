@@ -12,7 +12,7 @@ How much one visitor can ask in a minute. A visitor who asks more gets "Too Many
 
 One page is many requests, because every picture and script counts. Choose at least 300 for a website that people visit. For an API, a lower number can be right. Everybody in one office or house often has the same address, and counts as one visitor.
 
-A visitor who goes on far beyond the limit loses the connection, so that refusing costs the server almost nothing.
+A visitor who goes on far beyond the limit loses the connection. That slows an attacker down, because it has to connect again every time.
 
 When another proxy is in front of this server, such as Cloudflare, add it to [Trusted Proxies](trusted-proxies) first. Otherwise all its visitors count as one.
 
