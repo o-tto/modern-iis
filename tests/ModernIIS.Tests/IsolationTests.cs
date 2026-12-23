@@ -141,7 +141,8 @@ public sealed class SiteTests
     [Fact]
     public async Task Every_process_has_the_name_of_its_site()
     {
-        await using var server = await TestServer.StartAsync();
+        // An app on another disk than the server runs under the ordinary name.
+        await using var server = await TestServer.StartAsync(sameDisk: true);
         var folder = Directory.CreateDirectory(Path.Combine(server.Data, "page")).FullName;
         await File.WriteAllTextAsync(Path.Combine(folder, "index.html"), "<html><title>My &amp;\n page</title>hello");
         await server.AddSiteAsync("Shop");

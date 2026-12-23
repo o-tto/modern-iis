@@ -10,7 +10,7 @@ public sealed class TestServer : IAsyncDisposable
 {
     public static string SampleApp { get; } = typeof(TestServer).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "SampleApp").Value!;
 
-    private readonly string _data = Directory.CreateTempSubdirectory("karen-").FullName;
+    private readonly string _data;
     private readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(40) };
     private readonly System.Text.StringBuilder _log = new();
     private Process? _process;
@@ -22,9 +22,12 @@ public sealed class TestServer : IAsyncDisposable
     public string Data => _data;
     private IReadOnlyDictionary<string, string> _environment = new Dictionary<string, string>();
 
-    public static async Task<TestServer> StartAsync(IReadOnlyDictionary<string, string>? environment = null)
+    private TestServer(string data) => _data = data;
+
+    /// <param name="sameDisk">Keep the data on the disk of the programs. On GitHub the temporary folder is on another one.</param>
+    public static async Task<TestServer> StartAsync(IReadOnlyDictionary<string, string>? environment = null, bool sameDisk = false)
     {
-        var server = new TestServer();
+        var server = new TestServer(sameDisk ? Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "data", Guid.NewGuid().ToString("N"))).FullName : Directory.CreateTempSubdirectory("karen-").FullName);
         if (environment is not null) server._environment = environment;
         // The app account must be able to reach the folder when the tests run as root.
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(server._data, (UnixFileMode)0b111_101_101);
