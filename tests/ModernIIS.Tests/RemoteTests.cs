@@ -27,9 +27,9 @@ public sealed class RemoteTests : IDisposable
     [InlineData("", "ended the connection", true)]
     public void Problems_are_explained_and_a_refusal_is_not_repeated(string error, string expected, bool mayRetry)
     {
-        var (text, retry) = RemoteServer.Explain(error, new("h", "root", 2222, "HEL"));
+        var (text, retry) = RemoteServer.Explain(error, new("h", "root", 2222, "Web server 2"));
         Assert.Contains(expected, text);
-        Assert.Contains("HEL", text);
+        Assert.Contains("Web server 2", text);
         Assert.Equal(mayRetry, retry);
     }
 
@@ -93,7 +93,7 @@ public sealed class RemoteTests : IDisposable
     {
         if (Environment.GetEnvironmentVariable("MODERNIIS_CHECK_PACKAGE") is not { Length: > 0 } package) return;
         var questions = new List<RemoteQuestion>();
-        RemoteServer Server(string user = "root") => new(new("127.0.0.1", user, 2222, "HEL"), Karen) { Options = [$"UserKnownHostsFile={_folder}/known"] };
+        RemoteServer Server(string user = "root") => new(new("127.0.0.1", user, 2222, "Web server 2"), Karen) { Options = [$"UserKnownHostsFile={_folder}/known"] };
         Func<RemoteQuestion, Task<string?>> Answer(string password, string key = "yes") => question => { questions.Add(question); return Task.FromResult<string?>(question.IsConfirmation ? key : password); };
 
         using (var stranger = Server())

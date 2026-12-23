@@ -16,7 +16,7 @@ On Windows, there is one thing to know: a folder that every user of the computer
 
 ## Who can manage the server {#managers}
 
-The manager only works on the computer itself, not over the network. Administrators and the person who installed Modern IIS can use it. On Linux, members of the group `modern-iis-admins` can too. They decide which programs run here, so only add people you trust.
+The manager works on the computer itself. From another computer it only works through SSH, for people who may sign in there: see [Connections](connections). Nothing else is open on the network. Administrators and the person who installed Modern IIS can use it. On Linux, members of the group `modern-iis-admins` can too. They decide which programs run here, so only add people you trust.
 
 ## Advice for a server on the internet {#advice}
 

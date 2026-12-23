@@ -105,7 +105,7 @@ internal sealed class ConnectDialog : Dialog
             Ui.Text("Manages Modern IIS on another Linux server. The connection uses SSH, with your key or your password."),
             Ui.Row(Ui.Field("Server:", _host, "connections#server"), Ui.Field("Port:", _port, "connections#server")),
             Ui.Field("User name:", _user, "connections#user", "Root, or a user who may use sudo on that server."),
-            Ui.Field("Name in this manager (optional):", _name, "connections#name", "Such as HEL or Web server 2. Leave it empty to show the address.")));
+            Ui.Field("Name in this manager (optional):", _name, "connections#name", "Such as Data center or Web server 2. Leave it empty to show the address.")));
         Opened += (_, _) => _host.Focus();
     }
 

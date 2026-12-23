@@ -2,193 +2,264 @@
 
 # Modern IIS
 
-**Modern Integrated Internet Services**: web hosting the way you remember it, for modern .NET apps, on Windows and Linux. Put your published app in a folder, add a website, and it runs.
+**Modern Integrated Internet Services** is a web server for Windows and Linux with the management experience of classic IIS. It hosts .NET, Node.js and Python applications, static websites and reverse proxies from a single desktop application, with HTTPS, process isolation and monitoring built in.
+
+[**Download the latest version**](https://github.com/o-tto/modern-iis/releases/latest) · [Installation](#installation) · [Host a website](#host-a-website) · [How it works](#how-it-works) · [Security](#security)
 
 ![Modern IIS Manager](docs/manager.png)
 
-> In this project, **IIS stands for Integrated Internet Services**. It is not the Internet Information Services of Microsoft, but it is inspired by it, and made by a fan. This project is not made, supported or approved by Microsoft, and contains no code of their IIS. Microsoft, Windows and Internet Information Services are names of Microsoft.
+> In this project, **IIS stands for Integrated Internet Services**. It is inspired by Internet Information Services, but is an independent project. It is not made, supported or approved by Microsoft, and contains no code of their IIS. Microsoft, Windows and Internet Information Services are names of Microsoft.
 
-**Status: a young project.** It is made for real use: your own sites and apps, at home, in a company network or on a server on the internet. The part that faces the internet is built on Kestrel and YARP, the web server and reverse proxy that Microsoft makes for .NET. The program around it is new, so do not start with a site that a business depends on. See [Safety](#safety) for what it protects and what is still missing.
+## Features
 
-## Install
+**Hosting**
 
-There is one file for your system: Windows, or Linux with systemd, such as Linux Mint, Ubuntu or Fedora. Nothing else is needed; .NET is inside.
+- ASP.NET Core, Node.js and Python applications, static websites and single-page applications
+- Multiple bindings per website: address, port, host name and wildcard host names
+- One application pool per website, with its own process and its own user account
+- Several applications under one website, and environment variables per application pool
 
-- **Windows:** open `ModernIIS.exe`.
-- **Linux:** open `ModernIIS`, or `ModernIIS-arm64` on a computer with an ARM processor, such as a Raspberry Pi. After a download, first allow it to run: right-click, **Properties > Permissions**, or `chmod +x` and the name of the file.
+**Reliability**
 
-The manager opens at once and shows **Components**: what is installed and what is running. Choose **Install** next to the server, and give permission once. It tells where everything goes, and whether it updates something that is already there, before it does anything. In a terminal, `ModernIIS --install` does the same. The server then runs in the background and starts together with the computer, before anybody signs in. The manager is in the menu of your system, so you can delete the file.
+- Recycling without lost requests: the new process takes over before the old one stops
+- Automatic recovery after a crash, with rapid-fail protection
+- Scheduled and memory-based recycling, health checks, and idle applications that sleep
+- Configuration history with undo, and encrypted backups that can be restored on another computer
 
-Git, the .NET SDK and Node.js are only needed to build sites from GitHub. The same page installs them for you.
+**Reverse proxy**
 
-**Update:** the manager looks for a new version once a day and shows it under **Components**. Choose **Update** there, or download the new file and open it. The daily look can be turned off in the **Help** menu.
+- Load balancing across multiple servers: round robin, least busy or failover, with health checks and sticky sessions
+- Path rules, redirects, HTTP headers, custom error pages and a maintenance page
+- WebSockets, and HTTP/2 over HTTPS
 
-Your settings are safe during an update:
+**Security**
 
-- Before anything stops, the new version checks that it can read them. If not, nothing changes.
-- A copy of the settings and certificates is kept in the folder `backups`.
-- When the new version does not work, the old one and its settings are put back by themselves.
-- An older version never replaces a newer one.
+- Free Let's Encrypt certificates with automatic renewal, and local certificates for private networks
+- Sign-in with a password, or with a Google, Microsoft or GitHub account
+- IP address restrictions, limits on requests, uploads and bandwidth, and automatic blocking of attackers
+- A security check for each website
 
-**Remove:** choose **Remove Modern IIS...** under **Components** or in the **File** menu, use the apps in the settings of Windows, or open `uninstall.cmd` (Windows) or `uninstall.sh` (Linux) in the installation folder. Sites and settings stay on the computer.
+**Deployment**
 
-**Help:** press F1, or choose the blue question mark next to a field, page or window. The help is inside the program, so it also works without internet. Its articles are in `src/Rath/Help`.
+- Build and deploy directly from a GitHub repository, manually or automatically
+- Test versions that go live with one click, and rollback to an earlier version
+- Deployment from a folder or zip file by drag and drop
 
-Good to know:
+**Management and monitoring**
 
-- Every site runs as its own user, which cannot open your files. The manager asks to give it access to the folder of each new site. Apps may write in their folder; static sites are only read.
-- Whoever installs it can use the manager as a normal user.
-- Sites that you made with `run.cmd` or `run.sh` are copied when you install.
-- On Windows, the firewall keeps other computers out until you allow them: choose **Open the Firewall** on the page of a site, or run this as administrator: `netsh advfirewall firewall add rule name="Modern IIS" dir=in action=allow program="C:\Program Files\Modern IIS\server\ModernIIS.Runkle.exe"`
+- Several servers in one window: install, update and manage other Linux servers over SSH
+- Requests, response times, processor and memory use, live console output and grouped errors
+- Diagnostics that check the ports, application, domain name, certificate and firewall
+- Request logs in the IIS format, a status page, and notifications by e-mail or phone
+- Scheduled tasks and dynamic DNS
 
-## Safety
+## Installation
 
-The installed server works like IIS with its application pools:
+Download one file from [Releases](https://github.com/o-tto/modern-iis/releases/latest). Everything Modern IIS itself needs is included.
 
-- **Every site has its own user**, without a password: `Modern IIS\<pool>` on Windows, `modern-iis-<pool>-<number>` on Linux. **Worker Processes** shows it. A site that is broken into cannot read the settings, the certificate keys, the GitHub token or the folders of other sites, and cannot manage the server.
-- **Apps can do their normal work**: write in their own folder, use temporary files, open databases and call other servers.
-- **The proxy**, which is the only part that visitors reach, has its own restricted user too. So do builds from GitHub.
-- **The manager** talks to the server inside the computer, and to other servers only through SSH. Nothing extra listens on the network. Only administrators and the person who installed it can use it.
-
-One thing to know: a folder that every user of the computer may read, such as a new folder directly in `C:\`, can on Windows also be read by every site, just as with IIS. Keep passwords out of such folders, or close them.
-
-Not there yet:
-
-- Automatic security fixes: .NET is inside Modern IIS, so the updates of Windows or Linux do not renew it. Each fix in .NET needs a new version of Modern IIS, so keep it up to date
-- Limits on what a site may reach in your network
-- A review of the security by somebody from outside
-- A signature on the downloaded file, so Windows warns about an unknown publisher
-
-With `run.cmd` or `run.sh` nothing is separated: everything runs as you. That is for development only.
-
-## Build it yourself
-
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
-
-- `dotnet msbuild build/release.proj` makes all files, in the folder `release`.
-- To publish a version, push a tag: `git tag v1.2.0`, then `git push origin v1.2.0`. GitHub tests it, makes the files, and installs, updates and removes them on Windows and Linux. Only when all of that works, they appear under **Releases**. The button **Run workflow** does the same without publishing.
-- `run.cmd` or `./run.sh` runs it without installing, for working on Modern IIS itself. The sites stop when you sign out.
-
-## What works
-
-- Websites for ASP.NET Core apps, with several bindings per site (address, port, host name, `*.example.com`)
-- One application pool per site: its own process, with start, stop and recycle
-- Recycling without losing requests: the new process takes over before the old one stops
-- Crash recovery, and rapid-fail protection when an app keeps crashing
-- HTTPS with free Let's Encrypt certificates, renewed automatically, or with local certificates for development and private networks
-- Static sites, including single-page apps, and an optional redirect from http to https
-- Configuration history: undo any change, or go back to an earlier version
-- Sites straight from GitHub: build, update and go back to an earlier version from the manager
-- Reverse proxy sites, with one or more servers behind them: taking turns, least busy or failover, health checks and sticky sessions
-- Path rules: send a part of a site, such as `/api`, to another server
-- HTTP headers and IP address restrictions per site
-- Requests and average response time of the last minute, hour, day and week, for the server and per site
-- Environment variables per pool, plus those in the app's `web.config`
-- Node.js and Python apps, and several apps under one site
-- Sign-in with a password, or with an account of Google, Microsoft or GitHub
-- Redirects, own error pages, a maintenance page, and limits per site: upload, speed, requests per visitor, memory
-- Shutting out attackers, and a security check per site
-- Live requests, slowest pages, grouped errors, and processor and memory per app. All requests are logged in the format of IIS
-- **Why Doesn't It Work?**: checks the ports, app, domain name, certificate and firewall
-- Automatic updates from GitHub, and a test version of a site that you put in use with one click
-- Scheduled tasks, health checks, daily recycling, and apps that sleep when nobody visits
-- Notifications by e-mail or on your phone, and a status page
-- Backup of everything in one encrypted file, also to move to another computer
-- Dynamic DNS, a temporary address to share a site, QR codes, and dropping a folder or zip file on the window
-- Several servers in one window: manage, install and update Modern IIS on other Linux servers over SSH
-- Live console output, events and worker processes in the manager
-
-## What to put in a site
-
-| You have | Choose | Folder |
-|---|---|---|
-| Plain HTML | Folder on this machine | the folder with `index.html` |
-| Vue, React, Angular or Svelte | Folder on this machine | the result of `npm run build`, usually `dist`. Turn on **Single-page app** in Basic Settings if it has its own addresses |
-| ASP.NET Core: Razor, MVC, Blazor, or an API with a front end inside | Folder on this machine | the result of `dotnet publish` |
-| Source code of any of these | GitHub repository | found and built for you |
-| A Node.js or Python app | Folder on this machine | the folder with `package.json` or `app.py` |
-| Something that already runs on its own port | Another web server (reverse proxy) | its address, such as `http://localhost:3000` |
-
-A front end and an API that are separate can share one site: add the front end as a site, and a path rule that sends `/api` to the API.
-
-## HTTPS
-
-Choose type **https** in a binding, then pick an existing certificate or have a new one made for the host name.
-
-- **Let's Encrypt** needs a public domain that points to your machine, with port 80 reachable from the internet. Port 80 may be forwarded to another port; set that port in **Server Certificates > Let's Encrypt Settings**. Wildcards are not supported yet.
-- **Local certificates** work everywhere, but browsers only accept them after **Server Certificates > Trust Local Certificates**. On Linux this needs `libnss3-tools`. For a phone or another computer, use **Export Local Authority** and install that file there. Command-line tools such as `curl` on Linux use the system's own list instead: copy the file to `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates`.
-
-## Sites from GitHub
-
-Choose **GitHub repository** in **Add Website...** and enter `owner/name`. This machine needs `git` and the .NET SDK, or Node.js for a repository that only holds a front end. After you merge something, choose **Update from Repository**, or turn on **Update automatically**.
-
-- The project is found automatically: the only ASP.NET Core project, or else a `package.json` with a build script, or else an `index.html`. If there are more, choose one in **Deployment Settings**. A front end next to an ASP.NET Core project has to be built by that project.
-- The site stays available during the build. Visitors only wait while the files are replaced and the app starts.
-- A version that does not build is not installed. When a new version does not start, the previous one is put back.
-- Files that the app made itself, such as a database or uploads, stay. So do files that you changed on the server, such as `appsettings.json`; the build log lists them. Going back to an earlier version does not undo changes to a database.
-- Private repositories need a token that can only read them: **GitHub Access** on the server page. Only with `run.cmd` or `run.sh` can git use your own login instead.
-- A build runs code from the repository. The installed server does that with a restricted user that only does builds. With `run.cmd` or `run.sh` it is your own account. Only add repositories you trust.
-
-## Behind another server
-
-Say the server `datacenter` receives the visitors, and the app runs on the server `home`. Both run Modern IIS.
-
-1. Connect them with a VPN such as WireGuard, so that nothing at home has to be open to the internet. Say `datacenter` is 10.8.0.1 and `home` is 10.8.0.2.
-2. On `home`, add the website as usual, for example with http, port 8080 and host name `shop.example.com`. Then add 10.8.0.1 to **Trusted Proxies** on the server page. Without that, the app sees `datacenter` as the visitor.
-3. On `datacenter`, add a website with the content **Another web server (reverse proxy)**, the address `http://10.8.0.2:8080`, and an https binding for `shop.example.com` with a Let's Encrypt certificate.
-
-Without a VPN, use https between the servers and let the firewall of `home` accept only `datacenter`. With a local certificate for `shop.example.com` on `home`, use **Export Local Authority** there and choose that file in the website on `datacenter`.
-
-Other reverse proxies work too, if they pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`.
-
-## Who does what
-
-| Module | Role |
+| System | File |
 |---|---|
-| **Karen** | The supervisor. Starts everything and watches it. |
-| **Runkle** | The proxy. Everything from the outside goes through him. |
-| **Hank** | Your app. Self-destructs now and then, and always gets another chance. |
-| **Becca** | The configuration everybody answers to. |
-| **Abby** | The lawyer: certificates and trust. |
-| **Atticus** | Performs the same show every night: serves static sites. |
-| **Ashby** | The producer: turns a repository into a running site. |
-| **Rath** | The manager window: you run the show from here. |
+| Windows (x64) | `ModernIIS.exe` |
+| Linux with systemd (x64), such as Ubuntu, Debian, Linux Mint or Fedora | `ModernIIS` |
+| Linux with systemd (ARM64), such as a Raspberry Pi | `ModernIIS-arm64` |
 
-The process of a site carries the name of its application pool, such as `ModernIIS.Shop`; see `ProgramNames.cs`. The help explains all names under **Processes and module names**.
+1. Open the file. On Linux, first make it executable: `chmod +x ModernIIS`.
+2. Under **Components**, choose **Install** next to the server and give permission.
+3. Open **Modern IIS Manager** from the menu of your system. The downloaded file can be deleted.
 
-The licenses of the parts that others made are in `THIRD-PARTY-NOTICES.txt`, which is also in the installation folder, under `server`.
+The server runs in the background and starts together with the computer. The Windows file is not signed yet, so Windows warns about an unknown publisher.
 
-The logo is `src/Rath/Logo/logo.svg`; `logo.ico` and `logo.png` are made from it.
+**Without a desktop**, run `sudo ./ModernIIS --install`, or install it from another computer with **Connect to a Server...** in the manager.
 
-When Hank crashes, only his site is affected. When Runkle crashes, the apps keep running. When Karen dies, nothing is left behind, and she starts cleanly again. `tests/ModernIIS.Tests/IsolationTests.cs` kills each of them to prove it.
+## Host a website
 
-## Where things are
+Every website starts with **Add Website...** in the Actions pane. Enter a name, choose the content, and set the port and host name. When the manager asks to give the website access to its folder, choose **Yes**.
 
-Everything is in one folder; the configuration is `modern-iis.json`.
+### HTML website
+
+1. Put the files in a folder, with `index.html` at the top level.
+2. Choose **Add Website...** and select that folder as **Physical path**.
+3. Choose **OK**, and open the website with **Browse** in the Actions pane.
+
+### Vue, React or another compiled front end
+
+1. Build the project:
+
+   ```bash
+   npm install
+   npm run build
+   ```
+
+2. Choose **Add Website...** and select the folder with the result, usually `dist` or `build`.
+3. If the front end has its own routes, such as `/products/12`, turn on **Single-page app** in **Basic Settings...**.
+
+To use an API on the same address, add a path rule that sends `/api` to it.
+
+### .NET application
+
+1. Publish the ASP.NET Core project. A front end inside the project is included.
+
+   ```bash
+   dotnet publish -c Release -o publish
+   ```
+
+2. Choose **Add Website...** and select the `publish` folder, not the folder with the source code.
+
+Applications for .NET 10 run without installing anything else. For an older version, install its ASP.NET Core Runtime, or publish with `--self-contained`. Applications for the old .NET Framework are not supported.
+
+### Python application
+
+1. Install Python for all users, and put the packages in a virtual environment in the folder of the application:
+
+   ```bash
+   python -m venv .venv
+   .venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
+   ```
+
+2. Let the application listen on the port in the environment variable `PORT`. For example, with Flask:
+
+   ```python
+   app.run(port=int(os.environ["PORT"]))
+   ```
+
+3. Choose **Add Website...** and select the folder. Modern IIS starts `app.py`, `main.py` or `server.py`.
+
+For FastAPI and other frameworks with their own server, enter a **Start command** in the **Advanced Settings...** of the website, such as `-m uvicorn main:app --port {port}`.
+
+### Node.js application
+
+1. Install Node.js for all users, and run `npm install` in the folder of the application.
+2. Let the application listen on `process.env.PORT`.
+3. Choose **Add Website...** and select the folder. Modern IIS uses the `start` script of `package.json`, or `server.js`, `index.js` or `app.js`.
+
+### From GitHub
+
+1. Under **Components**, install Git and what the project needs: the .NET SDK or Node.js.
+2. Choose **Add Website...**, select **GitHub repository**, and enter `owner/name`. For a private repository, first add a read-only token under **GitHub Access...**.
+3. After a change, choose **Update from Repository**, or turn on **Update automatically**.
+
+The website stays online during the build. A version that does not build or start is not used, and the data of the application is kept. A build runs code from the repository, so only add repositories you trust.
+
+### An application that already runs elsewhere
+
+Choose **Another web server (reverse proxy)** and enter its address, such as `http://localhost:3000`.
+
+### HTTPS
+
+Add a binding of type **https** and have a certificate made for the host name.
+
+- **Let's Encrypt** needs a public domain name that points to the server, with port 80 reachable from the internet.
+- **Local certificates** work on every network. Each device has to trust them once: use **Trust Local Certificates** on the server, and **Export Local Authority** for other devices.
+
+## How it works
+
+```mermaid
+flowchart TB
+    visitors(["Visitors"])
+    manager["<b>Manager</b> · Rath<br/>desktop application"]
+    remote["<b>Modern IIS</b><br/>on other Linux servers"]
+
+    subgraph server["Modern IIS server"]
+        proxy["<b>Proxy</b> · Runkle<br/>HTTPS, routing, sign-in, limits"]
+        supervisor["<b>Supervisor</b> · Karen<br/>processes, configuration, certificates"]
+        builder["<b>Builder</b> · Ashby<br/>runs during a deployment"]
+
+        subgraph pools["Application pools: one process and one user per website"]
+            dotnet[".NET, Node.js or<br/>Python application"]
+            static["Static website<br/>served by Atticus"]
+        end
+    end
+
+    upstream["Other web servers"]
+    github[("GitHub")]
+
+    visitors -->|"HTTP / HTTPS"| proxy
+    proxy --> dotnet
+    proxy --> static
+    proxy -->|"reverse proxy"| upstream
+    manager -->|"local socket"| supervisor
+    manager -->|"SSH"| remote
+    supervisor -.->|"starts and watches"| proxy
+    supervisor -.->|"starts and watches"| pools
+    supervisor -.->|"starts"| builder
+    github -->|"source code"| builder
+```
+
+A request arrives at the proxy, which handles HTTPS and the rules of the website, and passes it on to the process of that website. The supervisor starts every process, watches it, and starts it again when it stops. The manager is only a window on the supervisor: closing it does not affect the websites.
+
+The proxy is built on Kestrel and [YARP](https://github.com/dotnet/yarp), the web server and reverse proxy that Microsoft develops for .NET.
+
+| Module | Responsibility | When it stops |
+|---|---|---|
+| **Karen** | Supervisor: processes, configuration and events | The system restarts it, and the websites with it |
+| **Runkle** | Proxy: all traffic from visitors | Restarted by Karen. The applications keep running |
+| **Hank** | Starts an application with the right user and rights | Only that website is affected |
+| **Atticus** | Serves static websites | Only that website is affected |
+| **Ashby** | Builds websites from a repository | Only that deployment fails |
+| **Abby** | Certificates | Part of Karen |
+| **Becca** | Shared configuration and validation | Part of the other modules |
+| **Rath** | The manager | The websites keep running |
+
+The automated tests stop these processes on purpose to verify this behaviour.
+
+## Security
+
+- **Isolation:** every website runs as its own user without a password, comparable to application pool identities in IIS. It cannot read the server settings, certificate keys, GitHub token or the protected folders of other websites, and cannot manage the server.
+- **Least privilege:** the proxy, the only part that visitors reach, and builds from GitHub each have a restricted user of their own.
+- **Management:** the manager uses a local socket, and SSH for other servers. No management port is opened on the network. Only administrators and the person who installed Modern IIS have access; on Linux also members of the group `modern-iis-admins`.
+
+Known limitations:
+
+- .NET is included, so its security fixes arrive with a new version of Modern IIS. Keep it up to date.
+- Outgoing network traffic of websites is not restricted.
+- On Windows, a folder that every user may read can also be read by every website, as in IIS.
+- There has been no independent security audit.
+
+## Operations
+
+### Updates
+
+The manager checks for a new version once a day and shows it under **Components**. The check can be turned off in the **Help** menu. An update first verifies that the new version can read the existing configuration, makes a backup, and goes back to the previous version when the new one does not work.
+
+### Behind another server
+
+To let a public server forward visitors to a server in a private network, with Modern IIS on both:
+
+1. Connect the servers with a VPN, such as WireGuard. In this example, the public server is 10.8.0.1 and the private server 10.8.0.2.
+2. On the private server, add the website with http, port 8080 and its public host name. Add 10.8.0.1 under **Trusted Proxies...**, so that the application sees the real visitor.
+3. On the public server, add a website of type **Another web server (reverse proxy)** with the address `http://10.8.0.2:8080`, and an https binding for the public host name.
+
+Other reverse proxies work as well, if they pass on the `Host` header and set `X-Forwarded-For` and `X-Forwarded-Proto`.
+
+### Files
 
 | | Folder |
 |---|---|
-| Linux, `run.sh` | `~/.local/share/modern-iis` |
-| Linux, installed | `/var/lib/modern-iis` |
-| Windows, installed | `C:\ProgramData\ModernIIS` |
-| Windows, `run.cmd` | `%LOCALAPPDATA%\ModernIIS` |
+| Windows | `C:\ProgramData\ModernIIS` |
+| Linux | `/var/lib/modern-iis` |
 
-Certificates and their keys are in `certificates`, earlier configurations in `history`, and copies from before each update in `backups`. Keep both private: old configurations contain your environment variables too. Sites from GitHub are in `sites`, including the data of the apps, so include that folder in your backup. `deployments` only holds source code, earlier versions and build logs. `logs` holds the events of the last two weeks.
+The configuration is in `modern-iis.json`. The other folders are `certificates`, `history`, `backups`, `sites` (websites from GitHub, including their data), `deployments` and `logs`. Keep them private, because they can contain keys and passwords. After editing the configuration by hand, choose **Configuration History > Reload File**.
 
-On Windows, changing files in the folder of the installed server needs administrator rights.
+### Removing Modern IIS
 
-Set `MODERNIIS_DATA` to use another folder. After editing the file by hand, choose **Configuration History > Reload File**.
+Choose **Remove Modern IIS...** in the **File** menu, or run `uninstall.cmd` or `uninstall.sh` in the installation folder. Websites and settings are kept.
 
-On Linux, members of the group `modern-iis-admins` may use the manager. They decide which programs run as a site, so only add people you trust. The users of sites stay after you remove a site or the server, so that their files never end up with somebody else. Remove one with `sudo userdel`.
+## Documentation
 
-## Tests
+The complete documentation is part of the manager and works offline: press **F1**, or choose the question mark next to a setting. The same articles are in [`src/Rath/Help`](src/Rath/Help), including [what is new](src/Rath/Help/changelog.md) in each version.
 
-```bash
-dotnet test tests/ModernIIS.Tests
-```
+## Development
 
-The Let's Encrypt test runs against [Pebble](https://github.com/letsencrypt/pebble) when the variable `PEBBLE` holds the path of that program (Linux only).
+Building requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 
-## Next
+| Task | Command |
+|---|---|
+| Run without installing | `run.cmd` or `./run.sh` |
+| Run the tests | `dotnet test tests/ModernIIS.Tests` |
+| Build the release files | `dotnet msbuild build/release.proj` |
 
-Request logs, scheduled and memory-based recycling and a command-line tool. After that: rewrite rules and alerts.
+`run.cmd` and `run.sh` are for development only: every website runs as you, without isolation. Their data is in `%LOCALAPPDATA%\ModernIIS` or `~/.local/share/modern-iis`; set `MODERNIIS_DATA` to use another folder. The Let's Encrypt test needs [Pebble](https://github.com/letsencrypt/pebble) on Linux, with its path in the variable `PEBBLE`.
+
+A tag such as `v1.2.0` starts a release. GitHub Actions runs the tests on Windows and Linux, builds the files, and installs, updates and removes them. The version is only published when all of that succeeds.
+
+The licenses of the components made by others are in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt).
