@@ -2,6 +2,11 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.6.2 {#v0-6-2}
+
+- A list keeps the order that you choose with a click on a column, also when its numbers change. Before, it went back after a second.
+- Numbers, times and sizes are sorted by their value: 9% comes before 100%, and 900 ms before 1.2 s.
+
 ## Version 0.6.1 {#v0-6-1}
 
 - **Add Website** asks who can visit the website: everybody, or [only the home network](ip-restrictions#home). That also refuses visitors that another server passes on. Websites that you already have do not change.

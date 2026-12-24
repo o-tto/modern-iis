@@ -1,4 +1,6 @@
+using System.Collections;
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
@@ -90,10 +92,24 @@ internal static class Ui
         foreach (var (header, property, width) in columns)
             grid.Columns.Add(new DataGridTextColumn
             {
-                Header = header, Binding = new ReflectionBinding(property),
+                Header = header, Binding = new ReflectionBinding(property), CustomSortComparer = new ByColumn(property),
                 Width = width == 0 ? new DataGridLength(1, DataGridLengthUnitType.Star) : new DataGridLength(width),
             });
         return grid;
+    }
+
+    /// <summary>Shows other rows in a list. The order that the user chose stays, which a list forgets by itself.</summary>
+    public static void Fill(DataGrid list, IEnumerable rows)
+    {
+        var view = new DataGridCollectionView(rows);
+        if (list.ItemsSource is DataGridCollectionView old) view.SortDescriptions.AddRange(old.SortDescriptions);
+        list.ItemsSource = view;
+    }
+
+    private sealed class ByColumn(string property) : IComparer
+    {
+        public int Compare(object? a, object? b) => ByValue.Order.Compare(Value(a), Value(b));
+        private string? Value(object? row) => row?.GetType().GetProperty(property)?.GetValue(row)?.ToString();
     }
 
     public static string Describe(BindingConfig b) => $"{(b.Host == "" ? "" : b.Host + " on ")}{b.Address}:{b.Port} ({b.Protocol})";
