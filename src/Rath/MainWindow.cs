@@ -452,7 +452,7 @@ public sealed partial class MainWindow : Window
         }).ToList();
         if (_tableRows.SequenceEqual(rows)) return;
         var selected = (_table.SelectedItem as OverviewRow)?.Id;
-        _table.ItemsSource = _tableRows = rows;
+        Ui.Fill(_table, _tableRows = rows);
         _table.SelectedItem = rows.FirstOrDefault(r => r.Id == selected);
     }
 
@@ -582,7 +582,7 @@ public sealed partial class MainWindow : Window
         _selectingInCode = true;
         var selected = KeyOf(_list!.SelectedItem);
         _rows = rows;
-        _list.ItemsSource = rows;
+        Ui.Fill(_list, rows);
         _list.SelectedItem = selected is null ? null : rows.Cast<object>().FirstOrDefault(r => selected.Equals(KeyOf(r)));
         if (_location.Page == "deploylog" && rows.Count > 0) _list.ScrollIntoView(rows[^1], null); // follow a build while it runs
         _selectingInCode = false;
