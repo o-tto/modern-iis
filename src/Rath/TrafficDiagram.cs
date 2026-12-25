@@ -106,12 +106,12 @@ internal sealed class TrafficDiagram : UserControl
             var words = Ui.Text(text, 11.5, color: color == Good ? "#222222" : color);
             lines.Children.Add(sign == "" ? words : new DockPanel { Children = { new Border { Width = 14, Child = Ui.Text(sign, 11.5, bold: true, color: color) }.DockTo(Dock.Left), words } });
         }
-        return new() { BorderBrush = Brush.Parse(box.Color == Bad ? Bad : "#9DB2CC"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = Brush.Parse("#F8FBFF"), Padding = new Thickness(8, 6), VerticalAlignment = VerticalAlignment.Top, Child = lines };
+        return new() { BorderBrush = Look.Brush(box.Color == Bad ? Bad : "#9DB2CC"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = Look.Brush("#F8FBFF"), Padding = new Thickness(8, 6), VerticalAlignment = VerticalAlignment.Top, Child = lines };
     }
 
     private static StackPanel Arrow(string text, bool open, bool broken)
     {
-        var color = Brush.Parse(broken ? Bad : open ? "#2E8B2E" : "#AAAAAA");
+        var color = Look.Brush(broken ? Bad : open ? "#2E8B2E" : "#AAAAAA");
         var words = Ui.Text(text, 11, color: "#444444");
         (words.TextAlignment, words.MinHeight) = (TextAlignment.Center, 15);
         var line = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse("M0,5 L60,5 M53,0 L61,5 L53,10"), Stroke = color, StrokeThickness = 2, Width = 63, Height = 11, HorizontalAlignment = HorizontalAlignment.Center };

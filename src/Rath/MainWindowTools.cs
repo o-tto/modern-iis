@@ -52,7 +52,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private static readonly IBrush Failed = Brush.Parse("#FBD5D5"), Wrong = Brush.Parse("#FFF3C4"), Slow = Brush.Parse("#DCEBFA");
+    private static readonly IBrush Failed = Look.Brush("#FBD5D5"), Wrong = Look.Brush("#FFF3C4"), Slow = Look.Brush("#DCEBFA");
 
     private System.Collections.IList? ToolRows() => _location.Page switch
     {

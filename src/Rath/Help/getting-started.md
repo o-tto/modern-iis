@@ -24,6 +24,10 @@ A new website can be opened on this computer at once. For visitors from other co
 - Press **F1** to read about the field or page you are in.
 - Something does not work? Start with [Troubleshooting](troubleshooting).
 
+## Dark mode {#dark}
+
+Is all the white too bright? Choose **View > Dark Mode**. It changes every window of the manager at once, only for you, and it is remembered. Choose it again for the classic look.
+
 ## After that {#next}
 
 - Let the server [send you a message](notifications) when something is wrong.

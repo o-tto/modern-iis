@@ -7,7 +7,11 @@ namespace ModernIIS.Rath;
 
 public sealed class App : Application
 {
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        Look.Apply();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
