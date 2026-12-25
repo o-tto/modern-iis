@@ -92,21 +92,21 @@ internal sealed class StatusPanel : UserControl
     private async Task AskAsync(object process)
     {
         _answer.Text = "Asking for the start page...";
-        _answer.Foreground = Brush.Parse("#555555");
+        _answer.Foreground = Look.Brush("#555555");
         _answer.IsVisible = true;
         SiteAnswer answer;
         try { answer = await _control.GetAnswerAsync(_site); }
         catch (ControlException) { answer = new(CheckLevel.Good, ""); } // the window itself says that there is no connection
         if (!process.Equals(_asked)) return; // replaced in the meantime
         _answer.Text = (answer.Title == "" ? "" : $"\"{answer.Title}\"  ") + answer.Text;
-        _answer.Foreground = Brush.Parse(answer.Level switch { CheckLevel.Good => "#237023", CheckLevel.Warning => "#8A6A10", _ => "#A80000" });
+        _answer.Foreground = Look.Brush(answer.Level switch { CheckLevel.Good => "#237023", CheckLevel.Warning => "#8A6A10", _ => "#A80000" });
         _answer.IsVisible = answer.Text != "";
     }
 
     private void Present(string icon, string title, string color, string detail, bool busy = false)
     {
         if (_shownIcon != icon) { _shownIcon = icon; _icon.Child = Icons.Get(icon, 34); }
-        (_title.Text, _title.Foreground, _detail.Text) = (title, Brush.Parse(color), detail);
+        (_title.Text, _title.Foreground, _detail.Text) = (title, Look.Brush(color), detail);
         _detail.IsVisible = detail != "";
         IsBusy = _busy.IsVisible = busy;
     }

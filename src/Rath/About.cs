@@ -35,7 +35,7 @@ internal sealed class LicensesWindow : Window
         // A list only draws the lines that are in sight; as one text this would be slow.
         var lines = new ListBox
         {
-            ItemsSource = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n'), Background = Brushes.White, BorderThickness = new Thickness(0), Padding = new Thickness(8),
+            ItemsSource = reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n'), Background = Look.Brush("#FFFFFF"), BorderThickness = new Thickness(0), Padding = new Thickness(8),
             ItemTemplate = new FuncDataTemplate<string>((line, _) => new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Fixed, FontSize = 12 }),
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(lines, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled); // or long lines would not wrap

@@ -2,6 +2,10 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.6.3 {#v0-6-3}
+
+- [Dark mode](getting-started#dark): choose **View > Dark Mode**. The classic light look stays the default.
+
 ## Version 0.6.2 {#v0-6-2}
 
 - A list keeps the order that you choose with a click on a column, also when its numbers change. Before, it went back after a second.

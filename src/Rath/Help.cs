@@ -140,7 +140,7 @@ internal static partial class Help
 /// <summary>Contents and search on the left, the article on the right.</summary>
 internal sealed partial class HelpWindow : Window
 {
-    private readonly ListBox _contents = new() { BorderThickness = new Thickness(0), Background = Brushes.White, ItemTemplate = new FuncDataTemplate<Help.Article>((a, _) => Ui.Text(a?.Title ?? "")) };
+    private readonly ListBox _contents = new() { BorderThickness = new Thickness(0), Background = Look.Brush("#FFFFFF"), ItemTemplate = new FuncDataTemplate<Help.Article>((a, _) => Ui.Text(a?.Title ?? "")) };
     private readonly TextBox _search = new() { PlaceholderText = "Search the help" };
     private readonly TextBlock _nothing = Ui.Text("Nothing was found. Try another word.", color: "#555555");
     private readonly StackPanel _article = new() { Spacing = 8, MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(22, 16, 22, 24) };
@@ -160,7 +160,7 @@ internal sealed partial class HelpWindow : Window
         MinHeight = 320;
         _back = Ui.Navigation("back", "Back", () => Travel(_past, _future));
         _forward = Ui.Navigation("forward", "Forward", () => Travel(_future, _past));
-        _scroll = new() { Content = _article, Background = Brushes.White };
+        _scroll = new() { Content = _article, Background = Look.Brush("#FFFFFF") };
         _contents.ItemsSource = Help.Articles;
         _contents.SelectionChanged += (_, _) => { if (!_selectingInCode && _contents.SelectedItem is Help.Article article) Go(article.Id); };
         _search.TextChanged += (_, _) => Search();
@@ -168,7 +168,7 @@ internal sealed partial class HelpWindow : Window
         _nothing.Margin = new Thickness(8);
         var left = new DockPanel
         {
-            Background = Brushes.White,
+            Background = Look.Brush("#FFFFFF"),
             Children = { new Border { Child = _search, Padding = new Thickness(6) }.DockTo(Dock.Top), _nothing.DockTo(Dock.Top), _contents },
         };
         var bar = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 4), Child = Ui.Row(_back, _forward) };
@@ -219,7 +219,7 @@ internal sealed partial class HelpWindow : Window
     {
         var section = _topic.Split('#') is [_, var anchor] ? _sections.GetValueOrDefault(anchor) : null;
         // Near the end of an article it cannot be at the top, so it also gets a color.
-        foreach (var each in _sections.Values) each.Background = each == section ? Brush.Parse("#FFF4CC") : null;
+        foreach (var each in _sections.Values) each.Background = each == section ? Look.Brush("#FFF4CC") : null;
         _scroll.Offset = new Vector(0, section?.TranslatePoint(new Point(0, 0), _article) is { } place ? Math.Max(0, place.Y + 6) : 0);
     }, DispatcherPriority.Background);
 
@@ -248,7 +248,7 @@ internal sealed partial class HelpWindow : Window
                 '1' => Point(block.Number + ".", block.Text),
                 '`' => new Border
                 {
-                    Background = Brush.Parse("#F3F3F3"), BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(8, 5),
+                    Background = Look.Brush("#F3F3F3"), BorderBrush = Ui.Line, BorderThickness = new Thickness(1), Padding = new Thickness(8, 5),
                     Child = new SelectableTextBlock { Text = block.Text, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Fixed },
                 },
                 _ => Rich(block.Text),
@@ -276,7 +276,7 @@ internal sealed partial class HelpWindow : Window
             else
             {
                 links.Add((length, length + match.Groups["link"].Length, match.Groups["topic"].Value));
-                Add(new Run(match.Groups["link"].Value) { Foreground = Brush.Parse("#003399"), TextDecorations = TextDecorations.Underline });
+                Add(new Run(match.Groups["link"].Value) { Foreground = Look.Brush("#003399"), TextDecorations = TextDecorations.Underline });
             }
         }
         Add(new Run(text[at..]));
