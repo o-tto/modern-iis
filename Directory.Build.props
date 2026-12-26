@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.6.2</Version>
+    <Version>0.6.3</Version>
     <AssemblyName>ModernIIS.$(MSBuildProjectName)</AssemblyName>
     <RootNamespace>ModernIIS.$(MSBuildProjectName)</RootNamespace>
   </PropertyGroup>

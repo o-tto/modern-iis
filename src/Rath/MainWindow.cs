@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
     private Connection Local => _servers[0];
     private ControlClient _control => _server.Control;
     private ServerState? _state => _server.State;
-    private readonly TreeView _tree = new() { BorderThickness = new Thickness(0), Background = Brushes.White };
+    private readonly TreeView _tree = new() { BorderThickness = new Thickness(0), Background = Look.Brush("#FFFFFF") };
     private readonly StackPanel _address = Ui.Row();
     private readonly StackPanel _title = Ui.Row();
     private readonly TextBlock _purpose = Ui.Text("", color: "#444444");
@@ -112,7 +112,10 @@ public sealed partial class MainWindow : Window
     {
         var file = new MenuItem { Header = "_File", Items = { MenuEntry("_Connect to a Server...", () => _ = RunAsync(ConnectAsync)), new Separator(), MenuEntry("E_xit", Close) } };
         if (Setup.CanRemove) file.Items.Insert(0, MenuEntry("_Remove Modern IIS...", () => new RemoveWindow().Show()));
-        var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()) } };
+        var view = new MenuItem { Header = "_View", Items = { MenuEntry("_Refresh", () => _ = RefreshAsync()), new Separator() } };
+        var dark = new MenuItem { Header = "_Dark Mode", ToggleType = MenuItemToggleType.CheckBox, IsChecked = Look.IsDark };
+        dark.Click += (_, _) => Look.Use(dark.IsChecked);
+        view.Items.Add(dark);
         var help = new MenuItem { Header = "_Help", Items = { new Separator(), MenuEntry("_What's New", () => Help.Open("changelog")), MenuEntry("_Licenses", () => new LicensesWindow().Show()), MenuEntry("_About Modern IIS", () => _ = new AboutDialog().ShowDialog<bool?>(this)) } };
 
         if (Setup.IsPacked)
@@ -131,22 +134,22 @@ public sealed partial class MainWindow : Window
 
         var address = new Border
         {
-            Background = Brushes.White, BorderBrush = Brush.Parse("#8E9DB0"), BorderThickness = new Thickness(1), Height = 23, Margin = new Thickness(8, 0, 6, 0),
+            Background = Look.Brush("#FFFFFF"), BorderBrush = Look.Brush("#8E9DB0"), BorderThickness = new Thickness(1), Height = 23, Margin = new Thickness(8, 0, 6, 0),
             Child = new ScrollViewer { Content = _address, Padding = new Thickness(5, 0), HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled },
         };
         var bar = new Border
         {
-            Background = Gradient("#F6F9FD", "#D5E1F0"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 4),
+            Background = Look.Gradient("#F6F9FD", "#D5E1F0"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(6, 4),
             Child = new DockPanel { Children = { Ui.Row(_back, _forward).DockTo(Dock.Left), address } },
         };
 
         var middle = new DockPanel
         {
-            Background = Brushes.White,
+            Background = Look.Brush("#FFFFFF"),
             Children =
             {
                 new Border { Child = Ui.Column(4, _title, _purpose, _problem), Padding = new Thickness(12, 10, 12, 8) }.DockTo(Dock.Top),
-                new Border { Background = Brush.Parse("#F0F0F0"), Padding = new Thickness(4, 0), Child = Tab() }.DockTo(Dock.Bottom),
+                new Border { Background = Look.Brush("#F0F0F0"), Padding = new Thickness(4, 0), Child = Tab() }.DockTo(Dock.Bottom),
                 new Border { Child = _body, Padding = new Thickness(12, 0, 12, 8) },
             },
         };
@@ -157,7 +160,7 @@ public sealed partial class MainWindow : Window
             {
                 Pane("Connections", _tree),
                 new GridSplitter { Background = Brushes.Transparent }.At(0, 1),
-                new Border { BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1), Child = middle }.At(0, 2),
+                new Border { BorderBrush = Look.Brush("#9DB2CC"), BorderThickness = new Thickness(1), Child = middle }.At(0, 2),
                 new GridSplitter { Background = Brushes.Transparent }.At(0, 3),
                 Pane("Actions", new ScrollViewer { Content = _actions }).At(0, 4),
             },
@@ -167,7 +170,7 @@ public sealed partial class MainWindow : Window
             Children =
             {
                 bar.DockTo(Dock.Top),
-                new Menu { Items = { file, view, help }, Background = Brush.Parse("#F5F5F5") }.DockTo(Dock.Top),
+                new Menu { Items = { file, view, help }, Background = Look.Brush("#F5F5F5") }.DockTo(Dock.Top),
                 new Border { Child = _status, Padding = new Thickness(8, 3), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0) }.DockTo(Dock.Bottom),
                 panes,
             },
@@ -183,27 +186,21 @@ public sealed partial class MainWindow : Window
 
     private static Border Tab() => new()
     {
-        Background = Brushes.White, BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1, 0, 1, 1), Padding = new Thickness(8, 3),
+        Background = Look.Brush("#FFFFFF"), BorderBrush = Look.Brush("#9DB2CC"), BorderThickness = new Thickness(1, 0, 1, 1), Padding = new Thickness(8, 3),
         HorizontalAlignment = HorizontalAlignment.Left, Child = Ui.Row(Icons.Get("settings"), Ui.Text("Features View")),
     };
 
     private static Border Pane(string title, Control content) => new()
     {
-        BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(1), Background = Brushes.White,
+        BorderBrush = Look.Brush("#9DB2CC"), BorderThickness = new Thickness(1), Background = Look.Brush("#FFFFFF"),
         Child = new DockPanel
         {
             Children =
             {
-                new Border { Background = Gradient("#EAF1FA", "#C9D9EC"), BorderBrush = Brush.Parse("#9DB2CC"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(7, 4), Child = Ui.Text(title, bold: true, color: "#1E395B") }.DockTo(Dock.Top),
+                new Border { Background = Look.Gradient("#EAF1FA", "#C9D9EC"), BorderBrush = Look.Brush("#9DB2CC"), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(7, 4), Child = Ui.Text(title, bold: true, color: "#1E395B") }.DockTo(Dock.Top),
                 content,
             },
         },
-    };
-
-    private static LinearGradientBrush Gradient(string top, string bottom) => new()
-    {
-        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-        GradientStops = { new(Color.Parse(top), 0), new(Color.Parse(bottom), 1) },
     };
 
     // ---- Moving around ----
@@ -424,7 +421,7 @@ public sealed partial class MainWindow : Window
         foreach (var (title, features) in groups) page.Children.AddRange([Group(title), FeatureList(features)]);
         return new ScrollViewer { Content = page };
 
-        static Border Group(string title) => new() { Background = Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = Ui.Text(title, bold: true, color: "#1E395B") };
+        static Border Group(string title) => new() { Background = Look.Gradient("#F4F8FD", "#DCE7F4"), BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1), Padding = new Thickness(6, 3), Child = Ui.Text(title, bold: true, color: "#1E395B") };
     }
 
     /// <summary>All websites with their numbers, for the page of the server.</summary>
@@ -511,7 +508,7 @@ public sealed partial class MainWindow : Window
         var deployment = site?.Deployment;
         var busy = deployment?.Step is { } step ? $"Updating: {step}..." : null;
         _problem.Text = _server.Work ?? (_components is null ? _server.Problem : "") ?? busy ?? (site is null ? null : ShareText(site)) ?? (site is null ? null : pool?.Problem ?? site.Problem ?? (deployment?.Problem is { } failed ? "The last update failed. " + failed : null)) ?? "";
-        _problem.Foreground = Brush.Parse(_server.Work is null && busy is null && (site is null || _problem.Text != ShareText(site) || _problem.Text.StartsWith("Sharing does", StringComparison.Ordinal)) ? "#A80000" : "#1E395B");
+        _problem.Foreground = Look.Brush(_server.Work is null && busy is null && (site is null || _problem.Text != ShareText(site) || _problem.Text.StartsWith("Sharing does", StringComparison.Ordinal)) ? "#A80000" : "#1E395B");
         _problem.IsVisible = _problem.Text != "";
 
         List<string> path = [machine];
@@ -636,7 +633,7 @@ public sealed partial class MainWindow : Window
     private Control Render(ActionLink link, int index)
     {
         if (link == ActionLink.Separator) return new Border { Height = 1, Background = Ui.Line, Margin = new Thickness(6, 3) };
-        if (link.Run is null) return new Border { Background = Gradient("#F4F8FD", "#DCE7F4"), Padding = new Thickness(8, 3), Margin = new Thickness(0, 4, 0, 2), Child = Ui.Text(link.Text, bold: true, color: "#1E395B") };
+        if (link.Run is null) return new Border { Background = Look.Gradient("#F4F8FD", "#DCE7F4"), Padding = new Thickness(8, 3), Margin = new Thickness(0, 4, 0, 2), Child = Ui.Text(link.Text, bold: true, color: "#1E395B") };
         var text = Ui.Text(link.Text, color: "#003399");
         var icon = link.Icon is null ? new Border { Width = 16 } : Icons.Get(link.Icon);
         var button = new Button { Classes = { "link" }, IsEnabled = link.Enabled, Content = Ui.Row(icon, text) };

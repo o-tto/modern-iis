@@ -12,13 +12,13 @@ namespace ModernIIS.Rath;
 /// <summary>Small building blocks shared by the window, pages and dialogs.</summary>
 internal static class Ui
 {
-    public static readonly IBrush Line = Brush.Parse("#C5D0DE");
+    public static readonly IBrush Line = Look.Brush("#C5D0DE");
     public static readonly FontFamily Fixed = new("Consolas, Ubuntu Mono, DejaVu Sans Mono, monospace");
 
     public static TextBlock Text(string text, double size = 12, bool bold = false, string? color = null) => new()
     {
         Text = text, FontSize = size, FontWeight = bold ? FontWeight.Bold : FontWeight.Normal, TextWrapping = TextWrapping.Wrap,
-        Foreground = color is null ? Brushes.Black : Brush.Parse(color), VerticalAlignment = VerticalAlignment.Center,
+        Foreground = color is null ? Look.Brush("#000000") : Look.Brush(color), VerticalAlignment = VerticalAlignment.Center,
     };
 
     public static StackPanel Row(params Control[] children) => Stack(Orientation.Horizontal, 5, children);

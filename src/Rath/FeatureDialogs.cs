@@ -426,7 +426,7 @@ internal sealed class CheckDialog : Dialog
         }
         var count = items.Count(i => i.Level == CheckLevel.Problem);
         var body = Ui.Column(8, Ui.Text(count > 0 ? $"{count} problem{(count == 1 ? "" : "s")} found. Start at the top." : items.Any(i => i.Level == CheckLevel.Warning) ? "Nothing is broken, but look at the points with a !." : good, bold: true),
-            new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(1, 1, 1, 0), Background = Brushes.White, Child = list });
+            new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(1, 1, 1, 0), Background = Look.Brush("#FFFFFF"), Child = list });
         if (action is not null)
         {
             Button? button = null;

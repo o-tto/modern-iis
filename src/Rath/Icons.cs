@@ -68,7 +68,7 @@ internal static class Icons
         foreach (var (path, fill, stroke) in badge is null ? Shapes[name] : [.. Shapes[name], .. Shapes[badge]])
             canvas.Children.Add(new Avalonia.Controls.Shapes.Path
             {
-                Data = Geometry.Parse(path), Fill = Brush.Parse(fill),
+                Data = Geometry.Parse(path), Fill = fill == "#33383F" ? Look.Brush(fill) : Brush.Parse(fill),
                 Stroke = stroke is null ? null : Brush.Parse(stroke), StrokeThickness = 1.4, StrokeJoin = PenLineJoin.Round,
             });
         return new Viewbox { Width = size, Height = size, Child = canvas };
