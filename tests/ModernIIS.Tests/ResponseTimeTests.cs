@@ -8,6 +8,23 @@ public sealed class ResponseTimeTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("times-").FullName;
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
+    [Fact]
+    public void Requests_that_are_added_one_by_one_give_the_same_as_together()
+    {
+        var meter = new ModernIIS.Runkle.Meter();
+        double[] times = [0.2, 3, 50, 50, 999, 60_000];
+        foreach (var ms in times) meter.Add(1, TimeSpan.FromMilliseconds(ms), true, ms == 999);
+        meter.Add(1, TimeSpan.FromHours(1), false, false); // stayed open
+        meter.Add(2, TimeSpan.FromHours(1), false, false);
+        var taken = meter.Take();
+        var expected = times.Select(One).Aggregate((a, b) => a + b);
+        Assert.Equal(expected.Times, taken[1].Times);
+        Assert.Equal((7, 6, 1), (taken[1].Requests, taken[1].Timed, taken[1].Errors));
+        Assert.Equal(expected.Milliseconds, taken[1].Milliseconds, 0.001);
+        Assert.Null(taken[2].Times);
+        Assert.Empty(meter.Take());
+    }
+
     private static Traffic One(double ms) => new(1, 1, ms) { Times = ResponseTimes.Of(ms) };
 
     [Fact]

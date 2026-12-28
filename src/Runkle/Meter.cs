@@ -6,11 +6,23 @@ namespace ModernIIS.Runkle;
 public sealed class Meter
 {
     private readonly Lock _lock = new();
-    private Dictionary<int, Traffic> _traffic = [];
+    private Dictionary<int, Total> _traffic = [];
+
+    /// <summary>Changed in place, because every request passes here while the others wait.</summary>
+    private sealed class Total { public long Requests, Timed, Failed; public double Milliseconds; public int[] Times = []; }
 
     public void Add(int site, TimeSpan duration, bool timed, bool failed)
     {
-        lock (_lock) _traffic[site] = _traffic.GetValueOrDefault(site) + new Traffic(1, timed ? 1 : 0, timed ? duration.TotalMilliseconds : 0, failed ? 1 : 0) { Times = timed ? ResponseTimes.Of(duration.TotalMilliseconds) : null };
+        lock (_lock)
+        {
+            if (!_traffic.TryGetValue(site, out var total)) _traffic[site] = total = new();
+            total.Requests++;
+            if (failed) total.Failed++;
+            if (!timed) return;
+            total.Timed++;
+            total.Milliseconds += duration.TotalMilliseconds;
+            ResponseTimes.AddTo(ref total.Times, duration.TotalMilliseconds);
+        }
     }
 
     private const int MaxEntries = 2000; // per second, so that an attack cannot fill the memory
@@ -31,11 +43,12 @@ public sealed class Meter
 
     public Dictionary<int, Traffic> Take()
     {
+        Dictionary<int, Total> taken;
         lock (_lock)
         {
-            var result = _traffic;
-            if (result.Count > 0) _traffic = [];
-            return result;
+            if (_traffic.Count == 0) return [];
+            (taken, _traffic) = (_traffic, []);
         }
+        return taken.ToDictionary(t => t.Key, t => new Traffic(t.Value.Requests, t.Value.Timed, t.Value.Milliseconds, t.Value.Failed) { Times = t.Value.Timed > 0 ? t.Value.Times : null });
     }
 }

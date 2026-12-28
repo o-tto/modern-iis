@@ -17,6 +17,14 @@ public static class ResponseTimes
         return counts;
     }
 
+    /// <summary>Adds one request to a list that nobody else uses.</summary>
+    public static void AddTo(ref int[] counts, double milliseconds)
+    {
+        var step = StepOf(milliseconds);
+        if (step >= counts.Length) Array.Resize(ref counts, step + 1);
+        counts[step]++;
+    }
+
     private static int StepOf(double milliseconds) => milliseconds < 1 ? 0 : Math.Min(Most, 1 + (int)(Math.Log(milliseconds) / Math.Log(Growth)));
 
     /// <summary>Makes a new list, because both can still be in use somewhere else.</summary>
