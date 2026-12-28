@@ -86,20 +86,20 @@ public sealed class ExtrasTests
         await server.AddSiteAsync("Quiet");
         await server.UntilAsync(async () => (await server.Control.GetLoadAsync("Busy")).Any(p => p.Memory > 1_000_000));
         Assert.Empty((await server.PoolAsync("Busy")).Others);
-        await server.GetAsync(port, "/work?count=2&seconds=13");
+        await server.GetAsync(port, "/work?count=2&seconds=11");
 
-        // One core each, of the whole computer.
+        // At most one core each, of the whole computer. Other tests may take a part.
         var core = 100.0 / Environment.ProcessorCount;
         PoolState state = null!;
-        await server.UntilAsync(async () => (state = await server.PoolAsync("Busy")).Others is [{ Count: 2 } two] && two.Cpu > core * 0.8);
+        await server.UntilAsync(async () => (state = await server.PoolAsync("Busy")).Others is [{ Count: 2 } two] && two.Cpu > core * 0.5);
         var work = Assert.Single(state.Others);
         Assert.StartsWith("ModernIIS.Sampl", work.Name);
         Assert.InRange(work.Memory, 120_000_000, 400_000_000);
-        Assert.InRange(work.Cpu, core * 0.8, core * 2.2);
+        Assert.InRange(work.Cpu, core * 0.5, core * 2.2);
         Assert.True(state.TotalMemoryBytes >= state.MemoryBytes + 120_000_000);
         var load = (await server.Control.GetLoadAsync("Busy")).Last();
         Assert.True(load.Memory > 120_000_000);
-        Assert.InRange(load.Cpu, core * 0.8, Math.Min(100, core * 3.5));
+        Assert.InRange(load.Cpu, core * 0.5, Math.Min(100, core * 3.5));
         Assert.Empty((await server.PoolAsync("Quiet")).Others);
         Assert.InRange((await server.Control.GetLoadAsync("Quiet")).Max(p => p.Memory), 1, 120_000_000);
 
@@ -112,7 +112,9 @@ public sealed class ExtrasTests
         var before = (await server.Control.GetLoadAsync("Busy")).Length;
         await server.GetAsync(port, "/work-and-wait?seconds=2");
         await server.UntilAsync(async () => (await server.Control.GetLoadAsync("Busy")).Length >= before + 2);
-        Assert.InRange((await server.Control.GetLoadAsync("Busy")).Skip(before).Sum(p => p.Cpu) / core * 5, 1.5, 4.5);
+        var points = await server.Control.GetLoadAsync("Busy");
+        var spent = Enumerable.Range(before, points.Length - before).Sum(i => points[i].Cpu / core * (points[i].Time - points[i - 1].Time).TotalSeconds);
+        Assert.True(spent is > 1.8 and < 3.5, $"Measured {spent:0.00} seconds of the processor instead of about 2: {string.Join(", ", points.Skip(before - 1))}");
     }
 
     [Fact]

@@ -7,10 +7,10 @@ if (Environment.GetEnvironmentVariable("CRASH_AT_START") == "1")
 
 if (args is ["work", var seconds])
 {
-    // What a program such as ffprobe does: keep one core busy, with some memory.
+    // What a program such as ffprobe does: keep one core busy, with some memory. In processor time, because on a busy computer that takes longer.
     var memory = new byte[60_000_000];
     Array.Fill(memory, (byte)1);
-    for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < double.Parse(seconds);) memory[clock.ElapsedMilliseconds]++;
+    while (Environment.CpuUsage.TotalTime.TotalSeconds < double.Parse(seconds)) for (var i = 0; i < 1_000_000; i++) memory[i]++;
     return memory[0] == 0 ? 1 : 0;
 }
 
