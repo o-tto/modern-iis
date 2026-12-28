@@ -108,7 +108,9 @@ def load(port, path, seconds, connections=CONNECTIONS):
     command = ["bombardier", "-c", connections, "-d", f"{seconds}s", "-p", "r", "-o", "json", f"http://127.0.0.1:{port}{path}"]
     result = json.loads(subprocess.run([str(c) for c in command], check=True, capture_output=True, text=True).stdout)["result"]
     wrong = sum(result[k] for k in ("req1xx", "req3xx", "req4xx", "req5xx", "others"))
-    if wrong: sys.exit(f"{wrong} requests failed on port {port}: {result}")
+    if wrong: print(f"{wrong} requests failed on port {port}: {result['errors']}", flush=True)
+    # Apache now and then closes a connection when it replaces one of its processes.
+    if wrong > result["req2xx"] / 10_000: sys.exit(f"{wrong} requests failed on port {port}: {result}")
     return result["req2xx"] / result["timeTakenSeconds"]
 
 

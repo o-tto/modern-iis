@@ -4,7 +4,7 @@
 
 **Modern Integrated Internet Services** is a web server for Windows and Linux with the management experience of classic IIS. It hosts .NET, Node.js and Python applications, static websites and reverse proxies from a single desktop application, with HTTPS, process isolation and monitoring built in.
 
-[**Download the latest version**](https://github.com/o-tto/modern-iis/releases/latest) · [Installation](#installation) · [Host a website](#host-a-website) · [How it works](#how-it-works) · [Security](#security)
+[**Download the latest version**](https://github.com/o-tto/modern-iis/releases/latest) · [Installation](#installation) · [Host a website](#host-a-website) · [How it works](#how-it-works) · [Performance](#performance) · [Security](#security)
 
 ![Modern IIS Manager](docs/manager.png)
 
@@ -197,6 +197,42 @@ The proxy is built on Kestrel and [YARP](https://github.com/dotnet/yarp), the we
 | **Manager** | The desktop application | The websites keep running |
 
 The automated tests stop these processes on purpose to verify this behaviour.
+
+## Performance
+
+The same small ASP.NET Core application, hosted in different ways. Higher is better in the first two columns, and lower in the last one.
+
+**Linux**
+
+| Hosting | Small answers per second | 50 kB pages per second | Time of one request |
+|---|---:|---:|---:|
+| Kestrel directly, without a web server | 143,900 | 76,200 | 0.03 ms |
+| nginx 1.28 | 87,100 | 35,800 | 0.09 ms |
+| **Modern IIS** | **53,800** | **29,500** | **0.08 ms** |
+| Apache 2.4 | 40,100 | 21,500 | 0.14 ms |
+
+**Windows Server 2025**
+
+| Hosting | Small answers per second | 50 kB pages per second | Time of one request |
+|---|---:|---:|---:|
+| Kestrel directly, without a web server | 61,800 | 39,600 | 0.15 ms |
+| IIS, application inside IIS (in-process) | 10,900 | 7,500 | 0.27 ms |
+| **Modern IIS** | **10,800** | **8,500** | **0.39 ms** |
+| IIS, application next to IIS (out-of-process) | 6,300 | 3,000 | 0.58 ms |
+
+Every web server in front costs some speed, because each request passes through one more program. In return, Modern IIS replaces an application without lost requests, and handles HTTPS, limits and logs. For most applications the difference is small: it adds a fraction of a millisecond, while a single database query often takes longer.
+
+<details>
+<summary>How this was measured</summary>
+
+- On the test machines of GitHub with 4 processors, on 28 December 2026: [this run](https://github.com/o-tto/modern-iis/actions/runs/52272563564). The load generator ([bombardier](https://github.com/codesenberg/bombardier)) runs on the same machine. The machines are shared, so results differ between runs, for nginx by more than 20%. Do not compare Linux with Windows: those are different machines.
+- 64 connections over HTTP/1.1 without HTTPS, and the middle of 5 rounds of 5 seconds. The last column is the average with one connection.
+- Every server uses its standard settings with its request log on, and nginx keeps its connections to the application open. Modern IIS writes at most 2,000 requests per second to its log, and the others write all of them.
+- The limits for visitors are off in Modern IIS. **New websites start with a limit of 1,000 requests per minute for one visitor**, which would stop a test like this.
+
+The test is in [`tests/Performance`](tests/Performance), and GitHub Actions runs it again after a change to the proxy.
+
+</details>
 
 ## Security
 
