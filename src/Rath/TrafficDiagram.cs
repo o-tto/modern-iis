@@ -77,6 +77,7 @@ internal sealed class TrafficDiagram : UserControl
             var state = site.State != RunState.Started ? RunState.Stopped : pool?.State ?? RunState.Stopped;
             List<Line> lines = [new(Mark.Plain, config.Deployment?.Repository ?? config.PhysicalPath)];
             if (pool?.Pid is { } pid) lines.Add(new(Mark.Plain, $"Process {pid}{(pool.ProcessName == "" ? "" : $" ({pool.ProcessName})")}, {pool.MemoryBytes / 1024 / 1024:N0} MB"));
+            foreach (var other in pool?.Others.Take(3) ?? []) lines.Add(new(Mark.Plain, "Started " + StatusPanel.Describe(other)));
             if (pool is not null) lines.Add(new(Mark.Plain, $"Runs as {pool.Account}"));
             if (pool is { RecentFailures: > 0 }) lines.Add(new(Mark.Wrong, $"Stopped unexpectedly {Count(pool.RecentFailures, "time", "times")}"));
             if (state != RunState.Started) lines.Insert(0, new(state == RunState.Failed ? Mark.Wrong : Mark.No, state.ToString()));

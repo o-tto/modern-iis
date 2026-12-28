@@ -79,6 +79,43 @@ public sealed class ExtrasTests
     }
 
     [Fact]
+    public async Task Programs_that_an_app_starts_count_with_the_app()
+    {
+        await using var server = await TestServer.StartAsync();
+        var (_, port) = await server.AddSiteAsync("Busy");
+        await server.AddSiteAsync("Quiet");
+        await server.UntilAsync(async () => (await server.Control.GetLoadAsync("Busy")).Any(p => p.Memory > 1_000_000));
+        Assert.Empty((await server.PoolAsync("Busy")).Others);
+        await server.GetAsync(port, "/work?count=2&seconds=13");
+
+        // One core each, of the whole computer.
+        var core = 100.0 / Environment.ProcessorCount;
+        PoolState state = null!;
+        await server.UntilAsync(async () => (state = await server.PoolAsync("Busy")).Others is [{ Count: 2 } two] && two.Cpu > core * 0.8);
+        var work = Assert.Single(state.Others);
+        Assert.StartsWith("ModernIIS.Sampl", work.Name);
+        Assert.InRange(work.Memory, 120_000_000, 400_000_000);
+        Assert.InRange(work.Cpu, core * 0.8, core * 2.2);
+        Assert.True(state.TotalMemoryBytes >= state.MemoryBytes + 120_000_000);
+        var load = (await server.Control.GetLoadAsync("Busy")).Last();
+        Assert.True(load.Memory > 120_000_000);
+        Assert.InRange(load.Cpu, core * 0.8, Math.Min(100, core * 3.5));
+        Assert.Empty((await server.PoolAsync("Quiet")).Others);
+        Assert.InRange((await server.Control.GetLoadAsync("Quiet")).Max(p => p.Memory), 1, 120_000_000);
+
+        // And they are gone again when they stop.
+        await server.UntilAsync(async () => (await server.PoolAsync("Busy")).Others.Count == 0);
+        var last = (await server.Control.GetLoadAsync("Busy")).Last();
+        Assert.InRange(last.Memory, 1, 120_000_000);
+
+        // One that lives shorter than the time between two measurements counts too, and once.
+        var before = (await server.Control.GetLoadAsync("Busy")).Length;
+        await server.GetAsync(port, "/work-and-wait?seconds=2");
+        await server.UntilAsync(async () => (await server.Control.GetLoadAsync("Busy")).Length >= before + 2);
+        Assert.InRange((await server.Control.GetLoadAsync("Busy")).Skip(before).Sum(p => p.Cpu) / core * 5, 1.5, 4.5);
+    }
+
+    [Fact]
     public async Task The_checks_find_what_is_wrong()
     {
         await using var server = await TestServer.StartAsync();

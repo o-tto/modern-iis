@@ -55,7 +55,15 @@ public sealed record PoolState(
 {
     /// <summary>What Task Manager and similar programs show.</summary>
     public string ProcessName { get; init; } = "";
+    /// <summary>Programs that the app started and that run now.</summary>
+    public IReadOnlyList<ProgramUse> Others { get; init; } = [];
+    /// <summary>Of the app and everything it started.</summary>
+    public long TotalMemoryBytes => MemoryBytes + Others.Sum(o => o.Memory);
 }
+
+/// <summary>Programs with the same name, taken together.</summary>
+/// <param name="Cpu">Of the whole computer, in percent.</param>
+public sealed record ProgramUse(string Name, int Count, double Cpu, long Memory);
 
 /// <param name="Problem">Why there is no certificate yet, or why it could not be renewed.</param>
 public sealed record CertificateState(CertificateConfig Config, string? IssuedBy, DateTimeOffset? Expires, string? Thumbprint, string? Problem);

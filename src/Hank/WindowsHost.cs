@@ -17,6 +17,8 @@ internal static class WindowsHost
         if (job == 0 || !SetInformationJobObject(job, ExtendedLimitInformation, ref limits, Marshal.SizeOf<ExtendedLimits>())
             || !AssignProcessToJobObject(job, GetCurrentProcess()))
             throw new Win32Exception();
+        // So that Karen can ask Windows what everything in the job uses.
+        if (!options.OwnInput) Tell("JOB", job);
 
         SetConsoleCtrlHandler(0, false); // the app must notice Ctrl+C even if this process was told to ignore it
 
@@ -27,15 +29,15 @@ internal static class WindowsHost
         foreach (var (name, value) in Options.AppEnvironment()) start.Environment[name] = value;
         using var app = Process.Start(start)!;
         app.StandardInput.Close();
-        Tell(app.Id);
+        Tell("PID", app.Id);
         Listen(options);
         app.WaitForExit();
         return app.ExitCode;
     }
 
-    public static void Tell(int pid)
+    public static void Tell(string what, long number)
     {
-        Console.Out.WriteLine($"HANK-PID {pid}");
+        Console.Out.WriteLine($"HANK-{what} {number}");
         Console.Out.Flush();
     }
 

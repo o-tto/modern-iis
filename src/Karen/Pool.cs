@@ -95,8 +95,11 @@ internal sealed class Pool
         int failures;
         lock (_failures) failures = _failures.Count;
         var (name, memory) = process?.Look() ?? ("", 0);
-        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config), State, process?.Pid, memory, process?.StartedAt, failures, Problem) { ProcessName = name };
+        return new(Config, Site.Name, _supervisor.Accounts.TitleFor(Config), State, process?.Pid, memory, process?.StartedAt, failures, Problem) { ProcessName = name, Others = process?.Others ?? [] };
     }
+
+    /// <inheritdoc cref="ChildProcess.Measure"/>
+    public double Measure(IReadOnlyList<Member> all) => _current?.Measure(all) ?? 0;
 
     private async Task RunAsync()
     {

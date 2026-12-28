@@ -59,7 +59,7 @@ internal static unsafe class WindowsAccount
                 throw Problem($"cannot run {options.Program}");
             }
         CloseHandle(process.Thread);
-        if (!options.OwnInput) WindowsHost.Tell(process.Id);
+        if (!options.OwnInput) WindowsHost.Tell("PID", process.Id);
         started();
         _ = WaitForSingleObject(process.Process, uint.MaxValue);
         GetExitCodeProcess(process.Process, out var code);

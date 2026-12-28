@@ -444,7 +444,7 @@ public sealed partial class MainWindow : Window
             var state = s.State == RunState.Started && pool is not null ? pool.State : s.State;
             var status = s.Deployment?.Step is not null ? "Updating" : state == RunState.Started && s.Problem is not null ? "Problem" : state == RunState.Started && s.Config.Maintenance.On ? "Maintenance" : state.ToString();
             return new OverviewRow(s.Config.Id, s.Config.Name, status, numbers?.Requests.ToString("N0") ?? "", numbers?.Typical is { } typical ? Duration(typical) : "", numbers?.Milliseconds is { } ms ? Duration(ms) : "", numbers?.Errors.ToString("N0") ?? "",
-                numbers?.Cpu is { } cpu ? $"{cpu:N0}%" : "", pool?.Pid is null ? "" : $"{pool.MemoryBytes / 1024 / 1024:N0} MB", TrafficDiagram.KindOf(s.Config),
+                numbers?.Cpu is { } cpu ? $"{cpu:N0}%" : "", pool?.Pid is null ? "" : $"{pool.TotalMemoryBytes / 1024 / 1024:N0} MB", TrafficDiagram.KindOf(s.Config),
                 string.Join(", ", s.Config.Bindings.Select(b => b.Host == "" ? $"{b.Protocol} on port {b.Port}" : Ui.Address(b).GetLeftPart(UriPartial.Authority)).Distinct()));
         }).ToList();
         if (_tableRows.SequenceEqual(rows)) return;
@@ -586,7 +586,7 @@ public sealed partial class MainWindow : Window
 
         // A started site can still be on its way, or have failed.
         string StateOf(SiteState s) => (s.State == RunState.Started && PoolOf(s) is { } p ? p.State : s.State).ToString();
-        PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", p.ProcessName, $"{p.MemoryBytes / 1024 / 1024:N0} MB", p.Account, p.Site, p.RecentFailures);
+        PoolRow Row(PoolState p) => new(p.Config.Name, p.State.ToString(), p.Pid?.ToString() ?? "", p.ProcessName, $"{p.TotalMemoryBytes / 1024 / 1024:N0} MB", p.Account, p.Site, p.RecentFailures);
         static object? KeyOf(object? row) => row switch { SiteRow s => s.Id, PoolRow p => p.Name, CertificateRow c => c.Name, TaskRow t => t.Name, HistoryRow h => h.Id, DeploymentRow d => d.Id, _ => row };
     }
 

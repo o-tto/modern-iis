@@ -115,8 +115,11 @@ internal sealed class StatusPanel : UserControl
     {
         var name = pool.ProcessName == "" ? "" : $" ({pool.ProcessName})";
         return $"Runs {(pool.StartedAt is { } start ? For(DateTimeOffset.Now - start) + " " : "")}as process {pool.Pid}{name}, with {pool.MemoryBytes / 1024 / 1024:N0} MB of memory."
+            + (pool.Others.Count == 0 ? "" : $" It started {string.Join("; ", pool.Others.Take(4).Select(Describe))}{(pool.Others.Count > 4 ? "; and more" : "")}. Together: {pool.TotalMemoryBytes / 1024 / 1024:N0} MB.")
             + (pool.Problem is null ? "" : " A new process did not start, so this older one keeps running.");
     }
+
+    public static string Describe(ProgramUse use) => $"{use.Name}{(use.Count > 1 ? $" ({use.Count})" : "")}, {use.Cpu:N0}% CPU, {use.Memory / 1024 / 1024:N0} MB";
 
     private static string For(TimeSpan time) => time.TotalSeconds < 5 ? "since a moment ago" : time.TotalMinutes < 1 ? $"for {(int)time.TotalSeconds} seconds"
         : time.TotalHours < 1 ? Count((int)time.TotalMinutes, "minute") : time.TotalDays < 1 ? Count((int)time.TotalHours, "hour") : Count((int)time.TotalDays, "day");
