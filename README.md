@@ -48,7 +48,8 @@
 **Management and monitoring**
 
 - Several servers in one window: install, update and manage other Linux servers over SSH
-- Requests, response times, processor and memory use, live console output and grouped errors
+- Requests, response times, live console output and grouped errors
+- Processor and memory use of each website, including the programs that it starts
 - Diagnostics that check the ports, application, domain name, certificate and firewall
 - Request logs in the IIS format, a status page, and notifications by e-mail or phone
 - Scheduled tasks and dynamic DNS
@@ -156,17 +157,17 @@ Add a binding of type **https** and have a certificate made for the host name.
 ```mermaid
 flowchart LR
     visitors(["Visitors"])
-    manager["<b>Manager</b><br/>Rath"]
+    manager["<b>Manager</b>"]
     github[("GitHub")]
 
     subgraph server["Modern IIS"]
-        proxy["<b>Proxy</b><br/>Runkle"]
-        supervisor["<b>Supervisor</b><br/>Karen"]
-        builder["<b>Builder</b><br/>Ashby"]
+        proxy["<b>Proxy</b>"]
+        supervisor["<b>Supervisor</b>"]
+        builder["<b>Builder</b>"]
     end
 
     apps["<b>Applications</b><br/>.NET, Node.js, Python"]
-    static["<b>Static websites</b><br/>Atticus"]
+    static["<b>Static websites</b>"]
     upstream["<b>Other web servers</b>"]
 
     visitors -->|"HTTP(S)"| proxy
@@ -187,16 +188,13 @@ A request arrives at the proxy, which handles HTTPS and the rules of the website
 
 The proxy is built on Kestrel and [YARP](https://github.com/dotnet/yarp), the web server and reverse proxy that Microsoft develops for .NET.
 
-| Module | Responsibility | When it stops |
+| Part | Responsibility | When it stops |
 |---|---|---|
-| **Karen** | Supervisor: processes, configuration and events | The system restarts it, and the websites with it |
-| **Runkle** | Proxy: all traffic from visitors | Restarted by Karen. The applications keep running |
-| **Hank** | Starts an application with the right user and rights | Only that website is affected |
-| **Atticus** | Serves static websites | Only that website is affected |
-| **Ashby** | Builds websites from a repository | Only that deployment fails |
-| **Abby** | Certificates | Part of Karen |
-| **Becca** | Shared configuration and validation | Part of the other modules |
-| **Rath** | The manager | The websites keep running |
+| **Supervisor** | Processes, configuration, certificates and events | The system restarts it, and the websites with it |
+| **Proxy** | All traffic from visitors | Restarted by the supervisor. The applications keep running |
+| **Application or static website** | Answers the requests of one website | Only that website is affected |
+| **Builder** | Builds websites from a repository | Only that deployment fails |
+| **Manager** | The desktop application | The websites keep running |
 
 The automated tests stop these processes on purpose to verify this behaviour.
 

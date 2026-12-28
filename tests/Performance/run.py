@@ -8,7 +8,7 @@ import json, os, platform, shutil, statistics, subprocess, sys, time, urllib.req
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
-CONNECTIONS, SECONDS, ROUNDS, RATE = 64, 8, 3, 1000
+CONNECTIONS, SECONDS, ROUNDS = 64, 5, 5
 ROOT = Path(__file__).resolve().parents[2]
 APP = Path("C:/performance" if WINDOWS else "/srv/performance")
 
@@ -103,14 +103,13 @@ def wait(port):
     sys.exit(f"Nothing answers on port {port}.")
 
 
-def load(port, path, seconds, rate=None):
-    """Returns the requests per second, and the response times that 50% and 99% stayed under, in milliseconds."""
-    command = ["bombardier", "-c", CONNECTIONS, "-d", f"{seconds}s", "-l", "-p", "r", "-o", "json", *(["-r", rate] if rate else []), f"http://127.0.0.1:{port}{path}"]
+def load(port, path, seconds, connections=CONNECTIONS):
+    """Returns the requests per second."""
+    command = ["bombardier", "-c", connections, "-d", f"{seconds}s", "-p", "r", "-o", "json", f"http://127.0.0.1:{port}{path}"]
     result = json.loads(subprocess.run([str(c) for c in command], check=True, capture_output=True, text=True).stdout)["result"]
     wrong = sum(result[k] for k in ("req1xx", "req3xx", "req4xx", "req5xx", "others"))
     if wrong: sys.exit(f"{wrong} requests failed on port {port}: {result}")
-    percentiles = result["latency"]["percentiles"]
-    return result["req2xx"] / result["timeTakenSeconds"], percentiles["50"] / 1000, percentiles["99"] / 1000
+    return result["req2xx"] / result["timeTakenSeconds"]
 
 
 def main():
@@ -128,20 +127,21 @@ def main():
 
     for port in servers.values(): wait(port)
     for port in servers.values():
-        for path in ("/", "/page"): load(port, path, 5)
-    found = {name: ([], [], [], []) for name in servers}
-    for _ in range(ROUNDS):  # one after the other, so that a slow moment of the machine does not hit only one of them
-        for name, port in servers.items():
-            small, large, calm = load(port, "/", SECONDS), load(port, "/page", SECONDS), load(port, "/", SECONDS, RATE)
-            for values, value in zip(found[name], (small[0], large[0], calm[1], calm[2])): values.append(value)
+        for path in ("/", "/page"): load(port, path, 10)
+    found = {name: ([], [], []) for name in servers}
+    for turn in range(ROUNDS):  # one after the other and each time in another order, so that a slow moment of the machine does not hit only one of them
+        order = list(servers.items())
+        for name, port in order[turn % len(order):] + order[:turn % len(order)]:
+            # The clock of Windows is too coarse for one request, so its time comes from many that follow each other.
+            now = load(port, "/", SECONDS), load(port, "/page", SECONDS), 1000 / load(port, "/", SECONDS, connections=1)
+            for values, value in zip(found[name], now): values.append(value)
             print(name, [round(v[-1], 2) for v in found[name]], flush=True)
 
     lines = [f"{platform.system()} {platform.release()}, {os.cpu_count()} processors, {CONNECTIONS} connections, middle of {ROUNDS} rounds of {SECONDS} seconds", "",
-             "| Hosting | Small answers per second | 50 kB pages per second | Typical time | 99% within |", "|---|---:|---:|---:|---:|"]
+             "| Hosting | Small answers per second | 50 kB pages per second | Time of one request |", "|---|---:|---:|---:|"]
     for name, values in found.items():
-        small, large, typical, slow = map(statistics.median, values)
-        lines.append(f"| {name} | {small:,.0f} | {large:,.0f} | {typical:.2f} ms | {slow:.2f} ms |")
-    lines += ["", f"The times are at a calm {RATE:,} requests per second."]
+        small, large, alone = map(statistics.median, values)
+        lines.append(f"| {name} | {small:,.0f} | {large:,.0f} | {alone:.2f} ms |")
     text = "\n".join(lines)
     print(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"): Path(summary).write_text(text + "\n", encoding="utf-8")

@@ -5,6 +5,8 @@ The version you have is under **Help > About Modern IIS**. How to update is expl
 ## Version 0.6.3 {#v0-6-3}
 
 - [Dark mode](getting-started#dark): choose **View > Dark Mode**. The classic light look stays the default.
+- **CPU** and **Memory** of a website include [the programs that its app starts](monitoring#programs), such as `ffprobe`. The page of the website shows which ones run now. The [memory limit](application-pools#memory) still counts only the app itself.
+- The proxy does less work for every request.
 
 ## Version 0.6.2 {#v0-6-2}
 
