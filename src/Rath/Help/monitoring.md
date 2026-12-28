@@ -2,7 +2,7 @@
 
 ## All websites at once {#overview}
 
-The page of the server shows every website in one table. **Requests**, **Typical**, **Average** and **Failed** are about the period that you choose with **Show**. **CPU** and **Memory** are what its process uses now; a reverse proxy has no process of its own. Double-click a website to open it.
+The page of the server shows every website in one table. **Requests**, **Typical**, **Average** and **Failed** are about the period that you choose with **Show**. **CPU** and **Memory** are what its app uses now, with the [programs that it started](monitoring#programs); a reverse proxy has no process of its own. Double-click a website to open it.
 
 - Red: the website has failed, or visitors cannot reach it.
 - Yellow: some requests failed (status 500 or higher), or the maintenance page is on.
@@ -67,3 +67,11 @@ The errors that the app wrote to its console. The same error is shown once, with
 ## Performance {#load}
 
 How much of the processor and memory an app uses, during the last hour. 100% is the whole processor of this computer. Memory that keeps rising for days can be a leak: set a [memory limit](application-pools#memory).
+
+## Programs that an app starts {#programs}
+
+Some apps start other programs, such as `ffprobe` for videos. Their processor and memory count with the app, in the charts and in the table of the server. The top of the page of the website shows which ones run now, how many, and what they use.
+
+- Processor time also counts for a program that starts and stops between two measurements. Its memory is only seen when it runs at the moment of a measurement.
+- Of these programs, only the memory that is their own counts. What they share with others would otherwise count more than once.
+- On Linux, a program that makes itself fully independent of the app (a daemon) does not count.

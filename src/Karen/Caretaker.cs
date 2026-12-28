@@ -15,7 +15,6 @@ internal sealed class Caretaker(Supervisor supervisor)
         public int Pid, Wrong, TooMuch;
         public DateOnly Recycled;
         public readonly Queue<LoadPoint> Load = new();
-        public (int Pid, TimeSpan Used, DateTimeOffset Time)? Measured;
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Notes> _notes = new(StringComparer.OrdinalIgnoreCase);
@@ -26,21 +25,9 @@ internal sealed class Caretaker(Supervisor supervisor)
     public LoadPoint[] Load(string pool) { var notes = Of(pool); lock (notes.Load) return [.. notes.Load]; }
 
     /// <summary>The last hour, one point every five seconds.</summary>
-    private static void Measure(Notes notes, PoolState state)
+    private static void Note(Notes notes, double cpu, PoolState state)
     {
-        double part = 0;
-        var before = notes.Measured;
-        notes.Measured = null;
-        if (state.Pid is { } pid)
-            try
-            {
-                using var process = System.Diagnostics.Process.GetProcessById(pid);
-                var (used, now) = (process.TotalProcessorTime, DateTimeOffset.Now);
-                if (before is { } b && b.Pid == pid) part = Math.Clamp((used - b.Used) / (now - b.Time) / Environment.ProcessorCount * 100, 0, 100);
-                notes.Measured = (pid, used, now);
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        lock (notes.Load) { notes.Load.Enqueue(new(DateTimeOffset.Now, Math.Round(part, 1), state.MemoryBytes)); if (notes.Load.Count > 720) notes.Load.Dequeue(); }
+        lock (notes.Load) { notes.Load.Enqueue(new(DateTimeOffset.Now, Math.Round(cpu, 1), state.TotalMemoryBytes)); if (notes.Load.Count > 720) notes.Load.Dequeue(); }
     }
 
     private Notes Of(string pool) => _notes.GetOrAdd(pool, _ => new());
@@ -52,16 +39,18 @@ internal sealed class Caretaker(Supervisor supervisor)
         {
             try { await Task.Delay(Round, stop); } catch (OperationCanceledException) { break; }
             var now = TimeOnly.FromDateTime(DateTime.Now);
-            await Task.WhenAll(pools().Select(p => CheckAsync(p, before, now, stop)));
+            var all = OperatingSystem.IsWindows() ? [] : Usage.ReadLinux();
+            await Task.WhenAll(pools().Select(p => CheckAsync(p, all, before, now, stop)));
             before = now;
         }
         _http.Dispose();
     }
 
-    private async Task CheckAsync(Pool pool, TimeOnly before, TimeOnly now, CancellationToken stop)
+    private async Task CheckAsync(Pool pool, IReadOnlyList<Member> all, TimeOnly before, TimeOnly now, CancellationToken stop)
     {
+        var cpu = pool.Measure(all);
         var state = pool.Describe();
-        Measure(Of(pool.Config.Name), state);
+        Note(Of(pool.Config.Name), cpu, state);
         if (state.State != RunState.Started || state.Pid is not { } pid) return;
         var (config, notes, source) = (pool.Config, Of(pool.Config.Name), $"Hank ({pool.Config.Name})");
         if (notes.Pid != pid) { (notes.Pid, notes.Wrong, notes.TooMuch, notes.LastCheck, notes.Since) = (pid, 0, 0, DateTimeOffset.Now, DateTimeOffset.Now); return; }
@@ -73,7 +62,7 @@ internal sealed class Caretaker(Supervisor supervisor)
             pool.Recycle();
             return;
         }
-        // Twice in a row, because memory can be high for a moment.
+        // Only the app itself, as the limit always did. Twice in a row, because memory can be high for a moment.
         notes.TooMuch = config.MaxMemoryMegabytes > 0 && state.MemoryBytes > config.MaxMemoryMegabytes * 1024L * 1024 ? notes.TooMuch + 1 : 0;
         if (notes.TooMuch >= 2)
         {

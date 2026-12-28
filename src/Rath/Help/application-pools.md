@@ -65,7 +65,7 @@ How many seconds the app gets to finish its work when it is stopped or recycled.
 
 ## Worker processes {#processes}
 
-A worker process is the running app of an application pool. The list shows its **Process Name** and **Process ID**, which are also in Task Manager, its memory now, and its **Identity**: the user that it runs as. See [Security](security#users).
+A worker process is the running app of an application pool. The list shows its **Process Name** and **Process ID**, which are also in Task Manager, the memory of the app and everything it started, and its **Identity**: the user that it runs as. See [Security](security#users).
 
 The process has the name of the pool: the pool `Shop` runs as `ModernIIS.Shop`. See [Processes and module names](modules#sites) for the exceptions.
 
@@ -75,7 +75,7 @@ The process has the name of the pool: the pool `Shop` runs as `ModernIIS.Shop`. 
 
 ## Memory limit {#memory}
 
-When the app uses more memory than this, it is recycled. Look at **Performance** for a few days first, and choose about twice what is normal. When an app needs more than the limit right after its start, it is not recycled, and the event log says so.
+When the app uses more memory than this, it is recycled. Look at **Performance** for a few days first, and choose about twice what is normal. Only the app itself counts, and not the [programs that it starts](monitoring#programs). When an app needs more than the limit right after its start, it is not recycled, and the event log says so.
 
 ## Every day at {#time}
 

@@ -1,0 +1,38 @@
+# Compares Modern IIS with other ways to host the same .NET app. The numbers are in the README.
+name: Performance
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/Performance/**, src/Runkle/**, .github/workflows/performance.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: ubuntu-latest, rid: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet msbuild build/release.proj -p:Rid=${{ matrix.rid }} -nologo -v:m
+      - run: go install github.com/codesenberg/bombardier@v1.2.6
+      # IIS needs a module of Microsoft for .NET apps.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Install-WindowsFeature Web-Server, Web-Http-Logging | Out-Null
+          Invoke-WebRequest https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/10.0.16/dotnet-hosting-10.0.16-win.exe -OutFile hosting.exe
+          Start-Process ./hosting.exe -ArgumentList '/install', '/quiet', '/norestart' -Wait
+          iisreset
+          "$(go env GOPATH)\bin" >> $env:GITHUB_PATH
+      - if: runner.os == 'Windows'
+        run: python tests/Performance/run.py
+      - if: runner.os == 'Linux'
+        run: sudo env "PATH=$PATH:$(go env GOPATH)/bin" "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tests/Performance/run.py

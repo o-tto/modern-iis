@@ -39,7 +39,14 @@ public sealed class Router
     public Task<SiteRoute?> FindAsync(int site, TimeSpan patience, CancellationToken token) =>
         FindAsync(table => table.Sites.FirstOrDefault(s => s.SiteId == site), patience, token);
 
-    private async Task<SiteRoute?> FindAsync(Func<RoutingTable, SiteRoute?> match, TimeSpan patience, CancellationToken token)
+    private Task<SiteRoute?> FindAsync(Func<RoutingTable, SiteRoute?> match, TimeSpan patience, CancellationToken token)
+    {
+        // Nearly every request: the app runs, so there is nothing to wait for and no clock is needed.
+        var route = match(_current.Table);
+        return route is { State: RunState.Starting or RunState.Sleeping } ? WaitAsync(match, patience, token) : Task.FromResult(route);
+    }
+
+    private async Task<SiteRoute?> WaitAsync(Func<RoutingTable, SiteRoute?> match, TimeSpan patience, CancellationToken token)
     {
         using var deadline = new CancellationTokenSource(patience);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);

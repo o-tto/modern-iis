@@ -5,6 +5,15 @@ if (Environment.GetEnvironmentVariable("CRASH_AT_START") == "1")
     return 7;
 }
 
+if (args is ["work", var seconds])
+{
+    // What a program such as ffprobe does: keep one core busy, with some memory. In processor time, because on a busy computer that takes longer.
+    var memory = new byte[60_000_000];
+    Array.Fill(memory, (byte)1);
+    while (Environment.CpuUsage.TotalTime.TotalSeconds < double.Parse(seconds)) for (var i = 0; i < 1_000_000; i++) memory[i]++;
+    return memory[0] == 0 ? 1 : 0;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDataProtection();
 var app = builder.Build();
@@ -40,6 +49,9 @@ app.MapGet("/live", async (HttpContext c) =>
     catch (OperationCanceledException) { }
 });
 app.MapPost("/size", async (HttpContext c) => { long n = 0; var b = new byte[65536]; int r; while ((r = await c.Request.Body.ReadAsync(b)) > 0) n += r; return n; });
+System.Diagnostics.Process Work(double seconds) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "ModernIIS.SampleApp" + (OperatingSystem.IsWindows() ? ".exe" : "")), ["work", seconds.ToString()]) { CreateNoWindow = true })!;
+app.MapGet("/work", (int count, double seconds) => { for (var i = 0; i < count; i++) Work(seconds).Dispose(); return "started"; });
+app.MapGet("/work-and-wait", async (double seconds) => { using var work = Work(seconds); await work.WaitForExitAsync(); return "done"; });
 app.MapGet("/crash", () => Environment.FailFast("Self-destruct requested."));
 app.UseWebSockets();
 app.Map("/ws", async (HttpContext c) =>

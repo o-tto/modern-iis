@@ -135,7 +135,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
 
     /// <summary>WebSockets, events and the live images of a camera last for as long as somebody looks at the page.</summary>
     private static bool StaysOpen(HttpContext context) => context.Response.StatusCode == 101 || context.WebSockets.IsWebSocketRequest || context.Request.Method == "CONNECT"
-        || new[] { "text/event-stream", "multipart/x-mixed-replace" }.Any(t => context.Response.ContentType?.StartsWith(t, StringComparison.OrdinalIgnoreCase) == true);
+        || context.Response.ContentType is { } type && (type.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) || type.StartsWith("multipart/x-mixed-replace", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Says who answers, instead of what the app was made with. The owner of the site can choose something else.</summary>
     private static Task NameServerAsync(object state)
@@ -212,6 +212,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     private static string? RedirectFor(HttpContext context, SiteTraffic traffic, out bool permanent)
     {
         permanent = false;
+        if (traffic.Redirects.Count == 0) return null;
         foreach (var rule in traffic.Redirects.OrderByDescending(r => r.Path.Length).ThenByDescending(r => r.Host.Length))
         {
             var rest = context.Request.Path;
@@ -229,7 +230,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     {
         if (traffic.MissingHeaders.Count > 0) context.Response.OnStarting(() => { AddMissing(context.Response.Headers, traffic); return Task.CompletedTask; });
         if (traffic.ResponseHeaders.Count > 0) context.Response.OnStarting(() => { SetHeaders(context.Response.Headers, traffic.ResponseHeaders); return Task.CompletedTask; });
-        var rule = traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
+        var rule = traffic.PathRules.Count == 0 ? null : traffic.PathRules.Where(r => context.Request.Path.StartsWithSegments(r.Path)).MaxBy(r => r.Path.Length);
         if (site.RedirectToHttps && !Marks.IsShared(context) && visitor.Scheme != "https" && RedirectTarget(context, site) is { } target)
         {
             // Temporary and keeping the method, because browsers would remember a permanent redirect after you turn it off.
@@ -381,6 +382,8 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
     /// <summary>The app sees the original host name and the real visitor. Values sent by the visitor are replaced, not trusted.</summary>
     private sealed class Transformer(Visitor visitor, SiteTraffic traffic, bool remote, bool useServerName = false, string? removePath = null, bool ownPages = false) : HttpTransformer
     {
+        private static readonly string[] FromVisitor = ["X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Prefix", "Forwarded"];
+
         /// <summary>The status of an answer that makes place for a page of the site itself.</summary>
         public int? Replaced { get; private set; }
 
@@ -407,7 +410,7 @@ public sealed class Forwarder(Router router, IHttpForwarder forwarder, Meter met
                 request.Content?.Headers.Remove(name);
                 if (value != "" && !request.Headers.TryAddWithoutValidation(name, value)) request.Content?.Headers.TryAddWithoutValidation(name, value);
             }
-            foreach (var header in new[] { "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Prefix", "Forwarded" }) request.Headers.Remove(header);
+            foreach (var header in FromVisitor) request.Headers.Remove(header);
             request.Headers.TryAddWithoutValidation("X-Forwarded-For", visitor.Address);
             request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", visitor.Scheme);
             request.Headers.TryAddWithoutValidation("X-Forwarded-Host", visitor.Host);

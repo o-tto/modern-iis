@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using ModernIIS.Becca;
 
 namespace ModernIIS.Karen;
 
@@ -29,12 +30,15 @@ internal sealed class ChildProcess
     private const int MaxLineLength = 8192;
     private readonly Process _process;
     private readonly bool _viaHank;
+    private readonly Usage _usage;
+    private long? _job;
 
     private ChildProcess(Process process, bool viaHank)
     {
         _process = process;
         _viaHank = viaHank;
         Pid = process.Id;
+        _usage = new(process.Id);
         Exited = WaitAsync();
     }
 
@@ -111,6 +115,8 @@ internal sealed class ChildProcess
         var output = !includeOutput ? Task.CompletedTask : ReadAsync(_process.StandardOutput, line =>
         {
             if (OperatingSystem.IsWindows() && line.StartsWith("HANK-PID ", StringComparison.Ordinal) && int.TryParse(line[9..], out var pid)) Pid = pid;
+            // The first line, from before the app started, so an app cannot say this.
+            else if (OperatingSystem.IsWindows() && _viaHank && _job is null && line.StartsWith("HANK-JOB ", StringComparison.Ordinal) && long.TryParse(line[9..], out var job)) _job = job;
             else onLine(false, line);
         });
         return Task.WhenAll(output, ReadAsync(_process.StandardError, line => onLine(true, line)));
@@ -161,7 +167,22 @@ internal sealed class ChildProcess
         try { _process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
     }
 
-    public long MemoryBytes() => Look().Memory;
+    /// <summary>What the app started and still runs, when it was last measured.</summary>
+    public ProgramUse[] Others { get; private set; } = [];
+
+    /// <summary>The part of the processor that the app and everything it started used since the last time.</summary>
+    /// <param name="all">Every process, on Linux.</param>
+    public double Measure(IReadOnlyList<Member> all)
+    {
+        try
+        {
+            (List<Member> Members, TimeSpan? Total)? read = OperatingSystem.IsWindows() ? _job is { } job ? Usage.ReadWindows(_process, (nint)job) : null : (_usage.Of(all), null);
+            if (read is not { } found) return 0;
+            (var cpu, Others) = _usage.Next(found.Members, found.Total, Pid);
+            return cpu;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return 0; } // it just stopped
+    }
 
     /// <summary>The name is the one that Task Manager and similar programs show.</summary>
     public (string Name, long Memory) Look()
