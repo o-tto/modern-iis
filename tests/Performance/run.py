@@ -8,6 +8,8 @@ import json, os, platform, shutil, statistics, subprocess, sys, time, urllib.req
 from pathlib import Path
 
 WINDOWS = os.name == "nt"
+# GitHub starts its jobs below normal priority on Windows. Services have normal priority, so they would push the load generator aside and seem slow.
+EQUAL = {"creationflags": subprocess.NORMAL_PRIORITY_CLASS} if WINDOWS else {}
 CONNECTIONS, SECONDS, ROUNDS = 64, 5, 5
 ROOT = Path(__file__).resolve().parents[2]
 APP = Path("C:/performance" if WINDOWS else "/srv/performance")
@@ -21,7 +23,7 @@ def run(*command, **more):
 def start_app(port):
     environment = {**os.environ, "ASPNETCORE_URLS": f"http://127.0.0.1:{port}"}
     environment.pop("ASPNETCORE_ENVIRONMENT", None)
-    subprocess.Popen(["dotnet", str(APP / "app" / "ModernIIS.App.dll")], cwd=APP / "app", env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(["dotnet", str(APP / "app" / "ModernIIS.App.dll")], cwd=APP / "app", env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **EQUAL)
 
 
 def nginx(port, app):
@@ -106,7 +108,7 @@ def wait(port):
 def load(port, path, seconds, connections=CONNECTIONS):
     """Returns the requests per second."""
     command = ["bombardier", "-c", connections, "-d", f"{seconds}s", "-p", "r", "-o", "json", f"http://127.0.0.1:{port}{path}"]
-    result = json.loads(subprocess.run([str(c) for c in command], check=True, capture_output=True, text=True).stdout)["result"]
+    result = json.loads(subprocess.run([str(c) for c in command], check=True, capture_output=True, text=True, **EQUAL).stdout)["result"]
     wrong = sum(result[k] for k in ("req1xx", "req3xx", "req4xx", "req5xx", "others"))
     if wrong: print(f"{wrong} requests failed on port {port}: {result['errors']}", flush=True)
     # Apache now and then closes a connection when it replaces one of its processes.
@@ -115,6 +117,7 @@ def load(port, path, seconds, connections=CONNECTIONS):
 
 
 def main():
+    if not WINDOWS and os.nice(0) != 0: sys.exit("Start this with normal priority, like the services that it measures.")
     shutil.rmtree(APP, ignore_errors=True)
     run("dotnet", "publish", ROOT / "tests/Performance/App", "-c", "Release", "-o", APP / "app", "--nologo", "-v", "q")
     servers = {"Kestrel, without a web server in front": 7100}
@@ -146,6 +149,7 @@ def main():
         lines.append(f"| {name} | {small:,.0f} | {large:,.0f} | {alone:.2f} ms |")
     text = "\n".join(lines)
     print(text)
+    print("::notice::" + text.replace("\n", "%0A"))
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"): Path(summary).write_text(text + "\n", encoding="utf-8")
 
 
