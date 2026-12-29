@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../src/Karen/Karen.csproj" />
+    <ProjectReference Include="../SampleApp/SampleApp.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

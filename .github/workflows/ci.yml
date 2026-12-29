@@ -1,9 +1,9 @@
+# A pull request gets the quick tests. All tests run for a release, and with the button "Run workflow".
 name: CI
 on:
-  push:
-    branches: ["**"] # a version tag has its own workflow
   pull_request:
   workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -20,12 +20,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
       # The test server of Let's Encrypt. That test only runs on Linux.
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && github.event_name != 'pull_request'
         run: |
           go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
           echo "PEBBLE=$(go env GOPATH)/bin/pebble" >> "$GITHUB_ENV"
       # What people run. The second time replaces a server that is running.
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && github.event_name != 'pull_request'
         shell: pwsh
         run: |
           ./run.cmd build
@@ -35,4 +35,8 @@ jobs:
           ./run.cmd build
           if ($LASTEXITCODE -or -not $server.HasExited) { exit 1 }
       - run: dotnet build src/Rath -c Release
-      - run: dotnet test tests/ModernIIS.Tests -c Release --logger "console;verbosity=normal"
+      - run: dotnet build tests/Performance -c Release
+      - if: github.event_name == 'pull_request'
+        run: dotnet test tests/ModernIIS.Tests -c Release --filter "FullyQualifiedName~ByValueTests.|FullyQualifiedName~ConfigTests.|FullyQualifiedName~HelpTests.|FullyQualifiedName~HostingTests.|FullyQualifiedName~InstallationTests.|FullyQualifiedName~RouterTests.|FullyQualifiedName~UsageTests.|FullyQualifiedName~VisitorTests."
+      - if: github.event_name != 'pull_request'
+        run: dotnet test tests/ModernIIS.Tests -c Release --logger "console;verbosity=normal"

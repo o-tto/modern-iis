@@ -4,7 +4,7 @@
 
 **Modern Integrated Internet Services** is a web server for Windows and Linux with the management experience of classic IIS. It hosts .NET, Node.js and Python applications, static websites and reverse proxies from a single desktop application, with HTTPS, process isolation and monitoring built in.
 
-[**Download the latest version**](https://github.com/o-tto/modern-iis/releases/latest) · [Installation](#installation) · [Host a website](#host-a-website) · [How it works](#how-it-works) · [Performance](#performance) · [Security](#security)
+[**Download the latest version**](https://github.com/o-tto/modern-iis/releases/latest) · [Installation](#installation) · [Host a website](#host-a-website) · [How it works](#how-it-works) · [Security](#security)
 
 ![Modern IIS Manager](docs/manager.png)
 
@@ -198,43 +198,6 @@ The proxy is built on Kestrel and [YARP](https://github.com/dotnet/yarp), the we
 
 The automated tests stop these processes on purpose to verify this behaviour.
 
-## Performance
-
-The same small ASP.NET Core application, hosted in different ways. Higher is better in the first two columns, and lower in the last one.
-
-**Linux**
-
-| Hosting | Small answers per second | 50 kB pages per second | Time of one request |
-|---|---:|---:|---:|
-| Kestrel directly, without a web server | 143,900 | 76,200 | 0.03 ms |
-| nginx 1.28 | 87,100 | 35,800 | 0.09 ms |
-| **Modern IIS** | **53,800** | **29,500** | **0.08 ms** |
-| Apache 2.4 | 40,100 | 21,500 | 0.14 ms |
-
-**Windows Server 2025**
-
-| Hosting | Small answers per second | 50 kB pages per second | Time of one request |
-|---|---:|---:|---:|
-| Kestrel directly, without a web server | 61,900 | 40,500 | 0.15 ms |
-| IIS, application inside IIS (in-process) | 26,200 | 20,400 | 0.26 ms |
-| **Modern IIS** | **20,300** | **14,900** | **0.36 ms** |
-| IIS, application next to IIS (out-of-process) | 11,300 | 4,000 | 0.58 ms |
-
-Every web server in front costs some speed, because each request passes through one more program. In return, Modern IIS replaces an application without lost requests, and handles HTTPS, limits and logs. For most applications the difference is small: it adds a fraction of a millisecond, while a single database query often takes longer.
-
-<details>
-<summary>How this was measured</summary>
-
-- On the test machines of GitHub with 4 processors, on 28 December 2026: [this run](https://github.com/o-tto/modern-iis/actions/runs/52272563564) for Linux and [this one](https://github.com/o-tto/modern-iis/actions/runs/52337544074) for Windows. The load generator ([bombardier](https://github.com/codesenberg/bombardier)) runs on the same machine. The machines are shared, so results differ between runs, for nginx by more than 20%. Do not compare Linux with Windows: those are different machines.
-- 64 connections over HTTP/1.1 without HTTPS, and the middle of 5 rounds of 5 seconds. The last column is the average with one connection.
-- On Windows, the load generator, the application and the web servers all have normal priority. An earlier version of this table did not do that, and showed IIS and Modern IIS much slower than they are.
-- Every server uses its standard settings with its request log on, and nginx keeps its connections to the application open. Modern IIS writes at most 2,000 requests per second to its log, and the others write all of them.
-- The limits for visitors are off in Modern IIS. **New websites start with a limit of 1,000 requests per minute for one visitor**, which would stop a test like this.
-
-The test is in [`tests/Performance`](tests/Performance), and GitHub Actions runs it again after a change to the proxy.
-
-</details>
-
 ## Security
 
 - **Isolation:** every website runs as its own user without a password, comparable to application pool identities in IIS. It cannot read the server settings, certificate keys, GitHub token or the protected folders of other websites, and cannot manage the server.
@@ -289,6 +252,7 @@ Building requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet
 |---|---|
 | Run without installing | `run.cmd` or `./run.sh` |
 | Run the tests | `dotnet test tests/ModernIIS.Tests` |
+| Measure the speed, in 15 seconds | `dotnet run -c Release --project tests/Performance` |
 | Build the release files | `dotnet msbuild build/release.proj` |
 
 `run.cmd` and `run.sh` are for development only: every website runs as you, without isolation. Their data is in `%LOCALAPPDATA%\ModernIIS` or `~/.local/share/modern-iis`; set `MODERNIIS_DATA` to use another folder. The Let's Encrypt test needs [Pebble](https://github.com/letsencrypt/pebble) on Linux, with its path in the variable `PEBBLE`.
