@@ -181,6 +181,28 @@ public sealed class DeploymentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_that_is_open_for_a_moment_does_not_stop_an_update()
+    {
+        Commit("Pages", ("index.html", "one"));
+        await using var server = await TestServer.StartAsync();
+        var id = (await server.Control.AddSiteAsync(new("Pages", "", new() { Port = TestServer.FreePort() }, true, Deployment: new() { Repository = _repository }))).SiteId;
+        Assert.Null((await FinishedAsync(server, id)).Problem);
+        Commit("Second version", ("index.html", "two"));
+
+        // As a virus scanner does with a file of the build before this one. Only Windows refuses to delete it.
+        var source = Path.Combine(server.Data, "deployments", "Pages", "work", "source");
+        var began = Stopwatch.StartNew();
+        await using (new FileStream(Path.Combine(source, "built.dll"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            await server.Control.DeployAsync(id);
+            await Task.Delay(1500);
+        }
+        var state = await FinishedAsync(server, id);
+        Assert.True(state is { Problem: null, Current.Message: "Second version" }, $"After {began.Elapsed}: {state.Problem}\n" + string.Join('\n', await server.Control.GetDeploymentLogAsync(id, "latest")));
+        Assert.False(File.Exists(Path.Combine(source, "built.dll")));
+    }
+
+    [Fact]
     public async Task Pages_and_front_ends_are_hosted_too()
     {
         Commit("Pages", ("index.html", "<h1>Hell-A</h1>"), ("notes.md", "x"));
