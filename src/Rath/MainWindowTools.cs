@@ -224,10 +224,12 @@ public sealed partial class MainWindow
     private IEnumerable<ActionLink> ServerSettingLinks()
     {
         yield return new("Notifications...", "mail", () => new NotificationsDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "E-mail or a message on your phone when something is wrong.");
+        yield return new("Watch Addresses...", "check", () => new WatchDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "Tells you when a website, or another server, no longer answers.");
         yield return new("Sign-in Providers...", "users", () => new SignInProvidersDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "For websites where people sign in with Google, Microsoft or GitHub.");
         yield return new("Dynamic DNS...", "globe", () => new DynamicDnsDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "Keeps your domain name leading to this server when your internet address changes.");
         yield return new("Status Page...", "load", () => new StatusPageDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "One page for your phone that shows whether everything works.");
         yield return ActionLink.Header("Backup");
+        yield return new("Daily Backup...", "recycling", () => new DailyBackupDialog(_control, _state!).ShowDialog<bool?>(this), Tip: "Makes a backup by itself every day, and keeps the last few.");
         yield return new("Back Up Server...", "files", BackupAsync, Tip: "Puts all settings, certificates and websites in one file.");
         yield return new("Restore Backup...", "history", RestoreBackupAsync, Tip: "Also moves everything from another computer to this one.");
     }

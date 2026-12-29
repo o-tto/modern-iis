@@ -15,6 +15,8 @@ public sealed record ServerState(
     public IReadOnlyList<TaskState> Tasks { get; init; } = [];
     public ServerSettings Settings { get; init; } = new(new(), new(), new(), new());
     public DnsState Dns { get; init; } = new(null, null, null);
+    public BackupState Backup { get; init; } = new(null, 0, null, false);
+    public IReadOnlyList<WatchState> Watched { get; init; } = [];
     public IReadOnlyList<ShareState> Shares { get; init; } = [];
     /// <summary>Hard to guess. Empty when the status page is off.</summary>
     public string StatusPath { get; init; } = "";
@@ -47,7 +49,11 @@ public sealed record Overview(IReadOnlyList<SiteNumbers> Sites, MachineState Mac
 /// <param name="Cpu">Of its process, in percent of the whole computer. Null when it has none.</param>
 public sealed record SiteNumbers(int SiteId, long Requests, double? Milliseconds, long Errors, double? Cpu, double? Typical = null);
 /// <param name="Cpu">In percent. The rest is in bytes, and 0 when it is not known.</param>
-public sealed record MachineState(double Cpu, long MemoryUsed, long MemoryTotal, long DiskFree, long DiskTotal, long ProxyMemory);
+public sealed record MachineState(double Cpu, long MemoryUsed, long MemoryTotal, long DiskFree, long DiskTotal, long ProxyMemory)
+{
+    /// <summary>Less than 5% free, or less than 5 GB on a large disk.</summary>
+    public static bool IsAlmostFull(long free, long total) => total > 0 && free < Math.Min(total * 0.05, 5e9);
+}
 
 /// <param name="Account">The user that the app runs as.</param>
 public sealed record PoolState(
@@ -85,7 +91,15 @@ public sealed record TaskState(TaskConfig Config, DateTimeOffset? LastRun, strin
 public sealed record DnsState(string? Address, DateTimeOffset? Updated, string? Problem);
 /// <param name="Address">Null until the service has given one.</param>
 public sealed record ShareState(int SiteId, string? Address, DateTimeOffset Until, string? Problem);
-public sealed record ServerSettings(NotificationConfig Notifications, DynamicDnsConfig DynamicDns, StatusPageConfig StatusPage, ProviderConfig SignInProviders);
+public sealed record ServerSettings(NotificationConfig Notifications, DynamicDnsConfig DynamicDns, StatusPageConfig StatusPage, ProviderConfig SignInProviders)
+{
+    public BackupConfig Backups { get; init; } = new();
+    public IReadOnlyList<string> WatchedAddresses { get; init; } = [];
+}
+/// <param name="Last">The newest daily backup that is there.</param>
+public sealed record BackupState(DateTimeOffset? Last, long Bytes, string? Problem, bool IsBusy);
+/// <param name="Checked">Null when it was not visited yet.</param>
+public sealed record WatchState(string Address, DateTimeOffset? Checked, string? Problem);
 /// <param name="Folder">For a site that is not built from a repository. The caller copies the files.</param>
 /// <param name="IsTest">Belongs to the original, and can be put in its place.</param>
 public sealed record SiteCopy(string Name, BindingConfig Binding, string Folder = "", string Branch = "", bool IsTest = false);

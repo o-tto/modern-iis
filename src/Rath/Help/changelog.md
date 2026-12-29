@@ -2,6 +2,16 @@
 
 The version you have is under **Help > About Modern IIS**. How to update is explained in [Components](components#update).
 
+## Version 0.7.0 {#v0-7-0}
+
+For a server that runs without anybody looking:
+
+- [Daily backup](backup#daily), also to another disk. The last ones are kept.
+- [Watch Addresses](watch) tells you when a website or another server no longer answers.
+- A [notification](notifications#disk) when a disk is almost full.
+- A [notification](notifications#versions) when there is a new version of Modern IIS. Turn it off under **Notifications**.
+- A notification that cannot be sent is tried again for a day, instead of getting lost.
+
 ## Version 0.6.3 {#v0-6-3}
 
 - [Dark mode](getting-started#dark): choose **View > Dark Mode**. The classic light look stays the default.

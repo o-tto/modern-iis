@@ -13,6 +13,9 @@ public sealed record ServerConfig
 
     public IReadOnlyList<TaskConfig> Tasks { get; init; } = [];
     public NotificationConfig Notifications { get; init; } = new();
+    /// <summary>Visited every minute, to tell when one does not answer.</summary>
+    public IReadOnlyList<string> WatchedAddresses { get; init; } = [];
+    public BackupConfig Backups { get; init; } = new();
     public DynamicDnsConfig DynamicDns { get; init; } = new();
     public StatusPageConfig StatusPage { get; init; } = new();
     public ProviderConfig SignInProviders { get; init; } = new();

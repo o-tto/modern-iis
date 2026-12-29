@@ -43,7 +43,7 @@ public static class ConfigBackup
     }
 
     /// <summary>It holds keys and passwords. On Windows the folder with all data is closed already.</summary>
-    private static void MakePrivate(string folder)
+    public static void MakePrivate(string folder)
     {
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
         else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

@@ -13,6 +13,7 @@ internal sealed class NotificationsDialog : Dialog
     private readonly ControlClient _control;
     private readonly ServerState _state;
     private readonly TextBox _to, _from, _server, _port, _user, _password, _push;
+    private readonly CheckBox _versions;
 
     public NotificationsDialog(ControlClient control, ServerState state) : base("Notifications", 500, help: "notifications")
     {
@@ -25,18 +26,20 @@ internal sealed class NotificationsDialog : Dialog
         _user = new() { Text = n.MailUser, Width = 210 };
         _password = new() { PasswordChar = '*', Width = 210, PlaceholderText = state.Secrets.Contains("mail") ? "is set" : "" };
         _push = new() { Text = n.PushAddress, PlaceholderText = "https://ntfy.sh/a-name-nobody-guesses" };
+        _versions = new() { Content = "Tell me about new versions of Modern IIS", IsChecked = n.NewVersions };
         Buttons.Children.Insert(0, Ui.DialogButton("Send Test", () => _ = TestAsync()));
-        SetBody(Ui.Column(12, Ui.Text("Tells you when a website stops, an update fails or a certificate cannot be renewed."),
+        SetBody(Ui.Column(12, Ui.Text("Tells you when a website stops, an update or backup fails, a certificate cannot be renewed or the disk is almost full."),
             Ui.Field("Send e-mail to (optional):", _to, "notifications#mail", "Leave this empty when you do not want e-mail."),
             Ui.Field("From:", _from, "notifications#mail", "Usually the address that belongs to the user name below."),
             Ui.Column(3, Ui.Row(Ui.Field("Mail server:", _server, "notifications#mail"), Ui.Field("Port:", _port, "notifications#mail")), Ui.Note("Your e-mail provider calls this the SMTP server. The port is usually 587.")),
             Ui.Column(3, Ui.Row(Ui.Field("User name:", _user, "notifications#mail"), Ui.Field("Password:", _password, "notifications#mail")), Ui.Note("Leave the password empty to keep the one that is set.")),
-            Ui.Field("Send messages to this address (optional):", _push, "notifications#phone", "For a phone: install the app ntfy, and enter https://ntfy.sh/ with a name that nobody can guess.")));
+            Ui.Field("Send messages to this address (optional):", _push, "notifications#phone", "For a phone: install the app ntfy, and enter https://ntfy.sh/ with a name that nobody can guess."),
+            Ui.Option(_versions, "notifications#versions", "The server then asks GitHub once a day. It installs nothing by itself.")));
     }
 
     protected override async Task SaveAsync()
     {
-        await _control.UpdateSettingsAsync(_state.Settings with { Notifications = new() { MailTo = Read.Text(_to), MailFrom = Read.Text(_from), MailServer = Read.Text(_server), MailPort = Read.Number(_port), MailUser = Read.Text(_user), PushAddress = Read.Text(_push) } });
+        await _control.UpdateSettingsAsync(_state.Settings with { Notifications = new() { MailTo = Read.Text(_to), MailFrom = Read.Text(_from), MailServer = Read.Text(_server), MailPort = Read.Number(_port), MailUser = Read.Text(_user), PushAddress = Read.Text(_push), NewVersions = _versions.IsChecked == true } });
         if (!string.IsNullOrEmpty(_password.Text)) await _control.SetSecretAsync("mail", _password.Text);
     }
 
@@ -143,6 +146,67 @@ internal sealed class StatusPageDialog : Dialog
     }
 
     protected override Task SaveAsync() => _control.UpdateSettingsAsync(_state.Settings with { StatusPage = new() { On = _on.IsChecked == true, Port = Read.Number(_port) } });
+}
+
+/// <summary>Shows how the addresses are doing now, and changes the list.</summary>
+internal sealed class WatchDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly ServerState _state;
+    private readonly TextBox _addresses;
+
+    public WatchDialog(ControlClient control, ServerState state) : base("Watch Addresses", 540, help: "watch")
+    {
+        (_control, _state) = (control, state);
+        _addresses = Read.Lines(state.Settings.WatchedAddresses, "https://www.example.com", 90);
+        var body = Ui.Column(12, Ui.Text("A server that is cut off cannot tell you that itself. Let this server visit the websites of another server every minute, and the other server those of this one."),
+            Ui.Field("Addresses, one per line:", _addresses, "watch#addresses", "Three wrong answers in a row send a notification, and so does the first good one after that."));
+        foreach (var w in state.Watched)
+            body.Children.Add(Ui.Text(w.Address + ": " + (w.Checked is not { } time ? "not visited yet" : (w.Problem ?? "answers") + $" ({time.ToLocalTime():HH:mm:ss})"), color: w.Problem is null ? "#555555" : "#A80000"));
+        if (!state.Settings.Notifications.IsOn) body.Children.Add(Ui.Note("Notifications are off, so a problem is only written to the event log. Turn them on under Notifications."));
+        SetBody(body);
+    }
+
+    protected override Task SaveAsync() => _control.UpdateSettingsAsync(_state.Settings with { WatchedAddresses = [.. ReverseProxyDialog.Lines(_addresses).Distinct()] });
+}
+
+internal sealed class DailyBackupDialog : Dialog
+{
+    private readonly ControlClient _control;
+    private readonly ServerState _state;
+    private readonly CheckBox _on, _sites;
+    private readonly TextBox _at, _keep, _folder;
+    private readonly TextBox _password, _again = new() { PasswordChar = '*' };
+
+    public DailyBackupDialog(ControlClient control, ServerState state) : base("Daily Backup", 500, help: "backup#daily")
+    {
+        (_control, _state) = (control, state);
+        var (b, now) = (state.Settings.Backups, state.Backup);
+        _on = new() { Content = "Make a backup every day", IsChecked = b.On };
+        _at = new() { Text = b.At, Width = 80 };
+        _keep = Read.Box(b.Keep, 60);
+        _folder = new() { Text = b.Folder, PlaceholderText = "the folder backups of the server" };
+        _sites = new() { Content = "With the files of the websites", IsChecked = b.WithSites };
+        _password = new() { PasswordChar = '*', PlaceholderText = state.Secrets.Contains("backup") ? "is set" : "" };
+        var body = Ui.Column(12, Ui.Option(_on, "backup#daily", "The first one is made at once, so that you can see whether it works."),
+            Ui.Row(Ui.Field("At:", _at, "backup#daily"), Ui.Field("Keep the last:", _keep, "backup#daily")),
+            Ui.Field("Folder on the server (optional):", _folder, "backup#folder", "Best on another disk. A backup on the same disk is lost together with it."),
+            Ui.Option(_sites, "backup#sites", "Turn this off when they are very large and you copy them in another way."),
+            Ui.Field("Password:", _password, "backup#password", "At least 8 characters. Without it nobody can open the backups, so also keep it somewhere else. Leave it empty to keep the one that is set."),
+            Ui.Labeled("Password again:", _again));
+        var text = now.IsBusy ? "A backup is being made now." : now.Problem ?? (now.Last is { } last ? $"The last one is from {last.ToLocalTime():yyyy-MM-dd HH:mm} and is {Math.Max(1, now.Bytes / 1024 / 1024):N0} MB." : b.On ? "No backup was made yet." : "");
+        if (text != "") body.Children.Add(Ui.Text(text, color: now.Problem is null || now.IsBusy ? "#555555" : "#A80000"));
+        SetBody(body);
+    }
+
+    protected override async Task SaveAsync()
+    {
+        var password = _password.Text ?? "";
+        if (password != (_again.Text ?? "")) throw new ConfigException("The two passwords are not the same.");
+        // First, so that it is there when the first backup starts.
+        if (password != "") await _control.SetSecretAsync("backup", password);
+        await _control.UpdateSettingsAsync(_state.Settings with { Backups = new() { On = _on.IsChecked == true, At = Read.Text(_at), Keep = Read.Number(_keep), Folder = Read.Text(_folder), WithSites = _sites.IsChecked == true } });
+    }
 }
 
 internal sealed class TaskDialog : Dialog

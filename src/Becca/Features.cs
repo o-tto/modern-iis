@@ -110,6 +110,8 @@ public sealed record NotificationConfig
     public string MailUser { get; init; } = "";
     /// <summary>An https address that gets the message as text, such as a topic of ntfy.sh for a telephone.</summary>
     public string PushAddress { get; init; } = "";
+    /// <summary>Also tell when there is a new version of Modern IIS. The server then asks GitHub once a day.</summary>
+    public bool NewVersions { get; init; } = true;
 
     public bool IsOn => MailTo != "" || PushAddress != "";
 }
@@ -121,6 +123,19 @@ public sealed record DynamicDnsConfig
     public string UpdateAddress { get; init; } = "";
     public IReadOnlyList<string> Hosts { get; init; } = [];
     public bool IsOn => UpdateAddress != "" && Hosts.Count > 0;
+}
+
+/// <summary>A backup every day. Its password is kept apart.</summary>
+public sealed record BackupConfig
+{
+    public bool On { get; init; }
+    /// <summary>In the time of this computer.</summary>
+    public string At { get; init; } = "02:00";
+    /// <summary>Empty is the folder of the server itself. Another disk is safer.</summary>
+    public string Folder { get; init; } = "";
+    public int Keep { get; init; } = 7;
+    /// <summary>With the files of the websites, and not only the settings, certificates and passwords.</summary>
+    public bool WithSites { get; init; } = true;
 }
 
 /// <summary>A page that shows how everything is doing, and cannot change anything.</summary>

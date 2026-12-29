@@ -18,7 +18,7 @@ internal static class Backup
     private static readonly string[] Private = ["secrets.json", "github.token"];
     private static readonly EnumerationOptions Everything = new() { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
 
-    public static async Task<IReadOnlyList<string>> MakeAsync(Locations from, ServerConfig config, string password, Stream to, CancellationToken stop)
+    public static async Task<IReadOnlyList<string>> MakeAsync(Locations from, ServerConfig config, string password, Stream to, CancellationToken stop, bool withSites = true)
     {
         List<string> skipped = [];
         var temporary = Temporary(from);
@@ -29,10 +29,9 @@ internal static class Backup
                 await AddTextAsync(zip, Settings, JsonSerializer.Serialize(config, ConfigStore.Json));
                 foreach (var name in Private.Where(n => File.Exists(Path.Combine(from.Data, n)))) await AddAsync(zip, Path.Combine(from.Data, name), name, stop);
                 if (Directory.Exists(from.Certificates)) foreach (var file in Directory.EnumerateFiles(from.Certificates, "*.pem")) await AddAsync(zip, file, "certificates/" + Path.GetFileName(file), stop);
-                foreach (var site in config.Sites.Where(s => s.Type != SiteType.Proxy))
+                foreach (var site in config.Sites.Where(s => withSites && s.Type != SiteType.Proxy))
                 {
-                    // The folder above www also holds the list of installed files.
-                    var folder = site.Deployment is { } d ? from.Site(d.Folder) : site.PhysicalPath;
+                    var folder = FolderOf(from, site);
                     if (!Directory.Exists(folder)) { skipped.Add($"{site.Name}: {folder} does not exist"); continue; }
                     foreach (var file in Directory.EnumerateFiles(folder, "*", Everything))
                         try { await AddAsync(zip, file, $"sites/{site.Id}/{Path.GetRelativePath(folder, file).Replace('\\', '/')}", stop); }
@@ -44,6 +43,19 @@ internal static class Backup
             return skipped;
         }
         finally { File.Delete(temporary); }
+    }
+
+    /// <summary>The folder above www also holds the list of installed files.</summary>
+    private static string FolderOf(Locations from, SiteConfig site) => site.Deployment is { } d ? from.Site(d.Folder) : site.PhysicalPath;
+
+    /// <summary>How large a backup can become. The settings and certificates are too small to matter.</summary>
+    public static long SizeOf(Locations from, ServerConfig config, bool withSites)
+    {
+        long size = 1_000_000;
+        foreach (var folder in config.Sites.Where(s => withSites && s.Type != SiteType.Proxy).Select(s => FolderOf(from, s)).Where(Directory.Exists))
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", Everything))
+                try { size += file.Length; } catch (IOException) { } // gone in the meantime
+        return size;
     }
 
     /// <summary>Puts the folders in place and returns the configuration, which the caller then applies.</summary>
@@ -72,6 +84,7 @@ internal static class Backup
                 folders[site.Id] = folder;
                 return site with { PhysicalPath = folder };
             })] };
+            if (config.Backups.Folder != "" && !Directory.Exists(config.Backups.Folder)) config = config with { Backups = config.Backups with { Folder = "" } };
             ConfigValidator.ThrowIfInvalid(config);
 
             foreach (var name in Private) if (zip.GetEntry(name) is { } secret) ConfigStore.WriteSafely(Path.Combine(to.Data, name), await ReadTextAsync(secret));

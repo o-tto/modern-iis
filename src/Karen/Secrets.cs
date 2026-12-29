@@ -7,9 +7,9 @@ namespace ModernIIS.Karen;
 /// <summary>Passwords and keys that the server needs itself. Apart from the configuration, so that they are never shown, and never end up in its history.</summary>
 internal sealed class Secrets
 {
-    public const string Mail = "mail", Dns = "dns", Google = "google", Microsoft = "microsoft", GitHub = "github";
+    public const string Mail = "mail", Dns = "dns", Google = "google", Microsoft = "microsoft", GitHub = "github", Backup = "backup";
     private const string Cookies = "cookies", Status = "status";
-    private static readonly string[] Changeable = [Mail, Dns, Google, Microsoft, GitHub];
+    private static readonly string[] Changeable = [Mail, Dns, Google, Microsoft, GitHub, Backup];
     private readonly Lock _lock = new();
     private readonly string _file;
     private Dictionary<string, string> _all;
@@ -35,6 +35,7 @@ internal sealed class Secrets
     {
         if (!Changeable.Contains(name)) throw new ConfigException($"'{name}' is not a known secret.");
         if (value.Length > 2000 || value.Any(char.IsControl)) throw new ConfigException("This is not a valid password or key.");
+        if (name == Backup && value.Length is > 0 and < 8) throw new ConfigException("Choose a password of at least 8 characters.");
         lock (_lock) { if (value == "") _all.Remove(name); else _all[name] = value; Save(); }
     }
 

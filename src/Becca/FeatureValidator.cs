@@ -12,6 +12,12 @@ public static partial class ConfigValidator
     private static bool IsRange(string address) => IPAddress.TryParse(address, out _) || IPNetwork.TryParse(address, out _);
     private static bool IsWeb(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.Host != "" && uri.UserInfo == "";
 
+    private static bool IsInside(string folder, string other)
+    {
+        static string Full(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+        return other != "" && Full(folder).StartsWith(Full(other), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
     private static void CheckPool(PoolConfig pool, List<string> errors)
     {
         var name = $"Application pool '{pool.Name}'";
@@ -89,6 +95,15 @@ public static partial class ConfigValidator
             if (!System.Net.Mail.MailAddress.TryCreate(address, out var parsed) || parsed.Address != address) errors.Add($"'{address}' is not an e-mail address.");
         if (mail.MailTo != "" && (mail.MailFrom == "" || Uri.CheckHostName(mail.MailServer) == UriHostNameType.Unknown || mail.MailPort is < 1 or > 65535)) errors.Add("To send e-mail, enter a sender, a mail server and a port.");
         if (mail.PushAddress != "" && !(IsWeb(mail.PushAddress) && mail.PushAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) errors.Add("The address for messages must begin with https://.");
+        if (config.WatchedAddresses.Count > 50) errors.Add("At most 50 addresses can be watched.");
+        foreach (var address in config.WatchedAddresses.Where(a => !IsWeb(a))) errors.Add($"'{address}' is not an address to watch. It must begin with http:// or https://.");
+        var backup = config.Backups;
+        if (!TimeOnly.TryParseExact(backup.At, "HH:mm", out _)) errors.Add("The time of the daily backup must look like 02:00.");
+        if (backup.Keep is < 1 or > 365) errors.Add("Keep between 1 and 365 daily backups.");
+        if (backup.Folder != "" && !Path.IsPathFullyQualified(backup.Folder)) errors.Add("Enter the full path of the folder for daily backups.");
+        // Every backup would hold the ones before it.
+        else if (backup is { On: true, WithSites: true, Folder: not "" } && config.Sites.FirstOrDefault(s => s.Type != SiteType.Proxy && IsInside(backup.Folder, s.PhysicalPath)) is { } around)
+            errors.Add($"The folder for daily backups is inside the folder of '{around.Name}'. Choose another one.");
         var dns = config.DynamicDns;
         if (dns.UpdateAddress != "" && !(IsWeb(dns.UpdateAddress) && dns.UpdateAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase))) errors.Add("The address to update a domain name must begin with https://.");
         foreach (var host in dns.Hosts.Where(h => !HostPattern().IsMatch(h) || h[0] == '*')) errors.Add($"'{host}' is not a valid domain name.");

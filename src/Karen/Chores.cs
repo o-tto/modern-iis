@@ -9,19 +9,26 @@ internal sealed class Notifier(EventLog events, Func<NotificationConfig> setting
 {
     // A site that keeps failing gives one message every ten minutes, and not hundreds.
     private static readonly TimeSpan Together = TimeSpan.FromSeconds(10), Quiet = TimeSpan.FromMinutes(10);
+    /// <summary>The source of what <see cref="AddressWatch"/> sees. That something works again is worth a message too.</summary>
+    public const string Watch = "Watch";
+    private static readonly TimeSpan TooOld = TimeSpan.FromDays(1);
+    private bool _failed;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, List<ServerEvent>> _waiting = [];
     private readonly Dictionary<string, DateTimeOffset> _sent = [];
 
     public void Hear(ServerEvent e)
     {
-        if (!settings().IsOn || e.Level != "Error" && !(e.Level == "Warning" && e.Source == "Abby")) return;
+        if (!settings().IsOn || e.Level != "Error" && !(e.Level == "Warning" && e.Source == "Abby") && !e.Source.StartsWith(Watch, StringComparison.Ordinal)) return;
         lock (_lock)
         {
             if (!_waiting.TryGetValue(e.Source, out var list)) _waiting[e.Source] = list = [];
             if (list.Count < 20) list.Add(e);
         }
     }
+
+    /// <summary>Does not wait for the quiet time. For the tests.</summary>
+    internal void Retry() { lock (_lock) _sent.Clear(); }
 
     public async Task SendWaitingAsync()
     {
@@ -35,14 +42,27 @@ internal sealed class Notifier(EventLog events, Func<NotificationConfig> setting
                 _sent[source] = DateTimeOffset.Now;
             }
         if (now.Count == 0) return;
-        try { await SendAsync($"Modern IIS on {Environment.MachineName}: {now[0].Source}", string.Join("\n", now.OrderBy(e => e.Time).Select(e => $"{e.Time:HH:mm:ss} {e.Source}: {e.Message}"))); }
-        catch (ConfigException e) { events.Warn("Notifications", e.Message); }
+        var (sent, problems) = await TryAsync($"Modern IIS on {Environment.MachineName}: {now[0].Source}", string.Join("\n", now.OrderBy(e => e.Time).Select(e => $"{e.Time:HH:mm:ss} {e.Source}: {e.Message}")));
+        if (problems.Count > 0 && !_failed) events.Warn("Notifications", string.Join(" ", problems) + (sent ? "" : " It is tried again every 10 minutes."));
+        _failed = problems.Count > 0;
+        if (sent) return;
+        // The connection is probably gone, and then these messages are the ones that matter.
+        lock (_lock)
+            foreach (var group in now.Where(e => DateTimeOffset.Now - e.Time < TooOld).GroupBy(e => e.Source))
+                _waiting[group.Key] = [.. group.Concat(_waiting.GetValueOrDefault(group.Key) ?? []).Take(20)];
     }
 
     public async Task SendAsync(string subject, string text)
     {
+        if (!settings().IsOn) throw new ConfigException("Enter an e-mail address or an address for messages first.");
+        var (_, problems) = await TryAsync(subject, text);
+        if (problems.Count > 0) throw new ConfigException(string.Join(" ", problems));
+    }
+
+    /// <returns>Whether it arrived in at least one place, and what went wrong.</returns>
+    private async Task<(bool Sent, List<string> Problems)> TryAsync(string subject, string text)
+    {
         var to = settings();
-        if (!to.IsOn) throw new ConfigException("Enter an e-mail address or an address for messages first.");
         List<string> problems = [];
         if (to.MailTo != "")
             try
@@ -64,7 +84,7 @@ internal sealed class Notifier(EventLog events, Func<NotificationConfig> setting
                 if (!answer.IsSuccessStatusCode) problems.Add($"The message was refused with status {(int)answer.StatusCode}.");
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { problems.Add("The message was not sent: " + e.Message); }
-        if (problems.Count > 0) throw new ConfigException(string.Join(" ", problems));
+        return (problems.Count < (to.MailTo != "" ? 1 : 0) + (to.PushAddress != "" ? 1 : 0), problems);
     }
 }
 

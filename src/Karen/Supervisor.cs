@@ -38,6 +38,10 @@ internal sealed partial class Supervisor : IHostedService
         _secrets = new(locations.Secrets);
         _notifier = new(events, () => store.Current.Notifications, _secrets, _outside);
         events.Added += _notifier.Hear;
+        _watch = new(events, () => store.Current.WatchedAddresses, AddressWatch.Client());
+        _disks = new(events, () => store.Current.Sites.Where(s => s.Type != SiteType.Proxy).Select(s => s.PhysicalPath).Append(store.Current.Backups is { On: true, Folder: not "" } b ? b.Folder : locations.Data).Prepend(locations.Data), DiskWatch.Look);
+        _versions = new(events, _outside, Path.Combine(locations.Data, "told-version.txt"), _notifier.SendAsync);
+        _backup = new(events, locations, () => store.Current, _secrets, DiskWatch.Look);
         _dns = new(events, () => store.Current.DynamicDns, _secrets, _outside);
         _tasks = new(this, () => store.Current, name => _pools.GetValueOrDefault(name), _caretaker.Visited);
         _sharing = new(events, accounts, () => _ = PublishAsync());
@@ -153,7 +157,8 @@ internal sealed partial class Supervisor : IHostedService
             [.. config.Sites.Select(s => _pools.GetValueOrDefault(s.ApplicationPool)?.Describe()).OfType<PoolState>()],
             [.. config.Certificates.Select(_certificates.Describe)], config.LetsEncrypt, config.TrustedProxies, _deployer.HasToken, Events.Recent()) 
         {
-            Secrets = _secrets.Known, Tasks = [.. config.Tasks.Select(_tasks.Describe)], Settings = new(config.Notifications, config.DynamicDns, config.StatusPage, config.SignInProviders),
+            Secrets = _secrets.Known, Tasks = [.. config.Tasks.Select(_tasks.Describe)], Settings = new(config.Notifications, config.DynamicDns, config.StatusPage, config.SignInProviders) { Backups = config.Backups, WatchedAddresses = config.WatchedAddresses },
+            Backup = _backup.State, Watched = _watch.Describe(),
             Dns = _dns.State, Shares = _sharing.Describe(), StatusPath = config.StatusPage.On ? "/" + _secrets.StatusKey : "", IsInstalled = Environment.IsPrivilegedProcess, Addresses = NetworkAddresses(),
         };
     }

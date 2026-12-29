@@ -28,7 +28,7 @@ internal sealed class Dashboard : UserControl
         if (m.DiskTotal > 0) parts.Insert(2, $"Disk {Size(m.DiskFree)} free of {Size(m.DiskTotal)}");
         _machine.Text = string.Join("     ", parts);
         // Almost full: a server without room cannot save or log anything.
-        _machine.Foreground = Look.Brush(m.MemoryUsed > m.MemoryTotal * 0.95 || m.DiskTotal > 0 && m.DiskFree < Math.Min(m.DiskTotal * 0.05, 5e9) ? "#A80000" : "#222222");
+        _machine.Foreground = Look.Brush(m.MemoryUsed > m.MemoryTotal * 0.95 || MachineState.IsAlmostFull(m.DiskFree, m.DiskTotal) ? "#A80000" : "#222222");
 
         static string Size(long bytes) => bytes >= 1e12 ? $"{bytes / 1024.0 / 1024 / 1024 / 1024:N1} TB" : bytes >= 1e10 ? $"{bytes / 1024.0 / 1024 / 1024:N0} GB" : $"{bytes / 1024.0 / 1024 / 1024:N1} GB";
     }

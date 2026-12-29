@@ -37,6 +37,6 @@ jobs:
       - run: dotnet build src/Rath -c Release
       - run: dotnet build tests/Performance -c Release
       - if: github.event_name == 'pull_request'
-        run: dotnet test tests/ModernIIS.Tests -c Release --filter "FullyQualifiedName~ByValueTests.|FullyQualifiedName~ConfigTests.|FullyQualifiedName~HelpTests.|FullyQualifiedName~HostingTests.|FullyQualifiedName~InstallationTests.|FullyQualifiedName~RouterTests.|FullyQualifiedName~UsageTests.|FullyQualifiedName~VisitorTests."
+        run: dotnet test tests/ModernIIS.Tests -c Release --filter "FullyQualifiedName~ByValueTests.|FullyQualifiedName~ConfigTests.|FullyQualifiedName~HelpTests.|FullyQualifiedName~HostingTests.|FullyQualifiedName~InstallationTests.|FullyQualifiedName~RouterTests.|FullyQualifiedName~UsageTests.|FullyQualifiedName~VisitorTests.|FullyQualifiedName~WatchingTests."
       - if: github.event_name != 'pull_request'
         run: dotnet test tests/ModernIIS.Tests -c Release --logger "console;verbosity=normal"
