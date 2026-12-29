@@ -107,10 +107,20 @@ internal static class Git
         Directory.CreateDirectory(source);
         if (!Directory.Exists(Path.Combine(source, ".git"))) await Tool.RunAsync(source, "git", "init", "--quiet");
         await Tool.RunAsync(source, "git", "fetch", "--depth", "1", "--no-tags", "--force", repository, branch == "" ? "HEAD" : "refs/heads/" + branch);
-        await Tool.RunAsync(source, "git", "checkout", "--quiet", "--force", "--detach", "FETCH_HEAD");
+        await ChangeFilesAsync(source, "checkout", "--quiet", "--force", "--detach", "FETCH_HEAD");
         // Always from a clean start, so that a build never depends on the one before it.
-        await Tool.RunAsync(source, "git", "clean", "-ffdxq");
+        await ChangeFilesAsync(source, "clean", "-ffdxq");
         if (File.Exists(Path.Combine(source, ".gitmodules"))) await Tool.RunAsync(source, "git", "submodule", "update", "--init", "--recursive", "--force", "--depth", "1");
         Console.WriteLine("ASHBY-COMMIT " + await Tool.ReadAsync(source, "git", "log", "-1", "--format=%h %s"));
+    }
+
+    /// <summary>Windows does not change a file that another program has open, such as a virus scanner that looks at the build before this one. That is over in a moment.</summary>
+    private static async Task ChangeFilesAsync(string source, params string[] arguments)
+    {
+        for (var tries = OperatingSystem.IsWindows() ? 10 : 1; ; tries--)
+        {
+            try { await Tool.RunAsync(source, "git", arguments); return; }
+            catch (StepException) when (tries > 1) { await Task.Delay(1000); }
+        }
     }
 }

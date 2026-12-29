@@ -123,16 +123,26 @@ public sealed class DeploymentTests : IDisposable
 
         // Visitors keep getting answers during the whole update.
         await server.Control.DeployAsync(id);
-        var visits = 0;
+        var (visits, longest, took) = (0, TimeSpan.Zero, Stopwatch.StartNew());
         using (var done = new CancellationTokenSource())
         {
-            var visiting = Task.Run(async () => { while (!done.IsCancellationRequested) { Assert.Contains(await server.GetAsync(port, "/"), new[] { "one", "two" }); visits++; await Task.Delay(20); } });
+            var visiting = Task.Run(async () =>
+            {
+                while (!done.IsCancellationRequested)
+                {
+                    var visit = Stopwatch.StartNew();
+                    Assert.Contains(await server.GetAsync(port, "/"), new[] { "one", "two" });
+                    if (visit.Elapsed > longest) longest = visit.Elapsed;
+                    visits++;
+                    await Task.Delay(20);
+                }
+            });
             state = await FinishedAsync(server, id);
             done.Cancel();
             await visiting;
         }
-        Assert.True(visits > 10);
         Assert.Null(state.Problem);
+        Assert.True(visits > 10, $"{visits} visits in {took.Elapsed}, and the longest took {longest}.\n" + string.Join('\n', await server.Control.GetDeploymentLogAsync(id, "latest")) + "\n" + server.Log);
         Assert.Equal("two", await server.GetAsync(port, "/"));
         Assert.Equal("2", await server.GetAsync(port, "/visit"));
         Assert.Contains("mine", await server.GetAsync(port, "/file/appsettings.json"));
@@ -168,6 +178,28 @@ public sealed class DeploymentTests : IDisposable
         // Removing the site keeps its data, and a new site with the same name starts empty.
         await server.Control.RemoveSiteAsync(id);
         Assert.True(File.Exists(Path.Combine(folder, "visits.db")));
+    }
+
+    [Fact]
+    public async Task A_file_that_is_open_for_a_moment_does_not_stop_an_update()
+    {
+        Commit("Pages", ("index.html", "one"));
+        await using var server = await TestServer.StartAsync();
+        var id = (await server.Control.AddSiteAsync(new("Pages", "", new() { Port = TestServer.FreePort() }, true, Deployment: new() { Repository = _repository }))).SiteId;
+        Assert.Null((await FinishedAsync(server, id)).Problem);
+        Commit("Second version", ("index.html", "two"));
+
+        // As a virus scanner does with a file of the build before this one. Only Windows refuses to delete it.
+        var source = Path.Combine(server.Data, "deployments", "Pages", "work", "source");
+        var began = Stopwatch.StartNew();
+        await using (new FileStream(Path.Combine(source, "built.dll"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            await server.Control.DeployAsync(id);
+            await Task.Delay(1500);
+        }
+        var state = await FinishedAsync(server, id);
+        Assert.True(state is { Problem: null, Current.Message: "Second version" }, $"After {began.Elapsed}: {state.Problem}\n" + string.Join('\n', await server.Control.GetDeploymentLogAsync(id, "latest")));
+        Assert.False(File.Exists(Path.Combine(source, "built.dll")));
     }
 
     [Fact]
