@@ -123,16 +123,26 @@ public sealed class DeploymentTests : IDisposable
 
         // Visitors keep getting answers during the whole update.
         await server.Control.DeployAsync(id);
-        var visits = 0;
+        var (visits, longest, took) = (0, TimeSpan.Zero, Stopwatch.StartNew());
         using (var done = new CancellationTokenSource())
         {
-            var visiting = Task.Run(async () => { while (!done.IsCancellationRequested) { Assert.Contains(await server.GetAsync(port, "/"), new[] { "one", "two" }); visits++; await Task.Delay(20); } });
+            var visiting = Task.Run(async () =>
+            {
+                while (!done.IsCancellationRequested)
+                {
+                    var visit = Stopwatch.StartNew();
+                    Assert.Contains(await server.GetAsync(port, "/"), new[] { "one", "two" });
+                    if (visit.Elapsed > longest) longest = visit.Elapsed;
+                    visits++;
+                    await Task.Delay(20);
+                }
+            });
             state = await FinishedAsync(server, id);
             done.Cancel();
             await visiting;
         }
-        Assert.True(visits > 10);
         Assert.Null(state.Problem);
+        Assert.True(visits > 10, $"{visits} visits in {took.Elapsed}, and the longest took {longest}.\n" + string.Join('\n', await server.Control.GetDeploymentLogAsync(id, "latest")) + "\n" + server.Log);
         Assert.Equal("two", await server.GetAsync(port, "/"));
         Assert.Equal("2", await server.GetAsync(port, "/visit"));
         Assert.Contains("mine", await server.GetAsync(port, "/file/appsettings.json"));
