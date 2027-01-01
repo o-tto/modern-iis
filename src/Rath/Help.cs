@@ -22,7 +22,7 @@ internal static partial class Help
     private static readonly string[] Ids =
     [
         "getting-started", "websites", "bindings", "certificates", "application-pools", "github", "reverse-proxy", "path-rules", "redirects", "http-headers", "sign-in", "ip-restrictions", "limits",
-        "static-files", "error-pages", "tasks", "notifications", "status-page", "dynamic-dns", "backup",
+        "static-files", "error-pages", "tasks", "notifications", "watch", "status-page", "dynamic-dns", "backup",
         "connections", "trusted-proxies", "monitoring", "history", "components", "modules", "security", "troubleshooting", "changelog",
     ];
 

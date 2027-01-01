@@ -64,6 +64,20 @@ public sealed class ExtrasTests
     }
 
     [Fact]
+    public async Task A_server_makes_backups_and_watches_others_by_itself()
+    {
+        await using var server = await TestServer.StartAsync(new Dictionary<string, string> { ["MODERNIIS_LOOK_SECONDS"] = "1" });
+        var (_, port) = await server.AddSiteAsync("Watched");
+        var settings = (await server.Control.GetStateAsync()).Settings with { Backups = new() { On = true }, WatchedAddresses = [$"http://127.0.0.1:{port}/", $"http://127.0.0.1:{TestServer.FreePort()}/"] };
+        await Assert.ThrowsAsync<ControlException>(() => server.Control.UpdateSettingsAsync(settings)); // no password
+        await Assert.ThrowsAsync<ControlException>(() => server.Control.SetSecretAsync("backup", "kort"));
+        await server.Control.SetSecretAsync("backup", "een lang wachtwoord");
+        await server.Control.UpdateSettingsAsync(settings);
+        await server.UntilAsync(async () => await server.Control.GetStateAsync() is { Backup: { Last: not null, IsBusy: false }, Watched: [{ Checked: not null, Problem: null }, { Problem: not null }] } s && s.Events.Any(e => e.Level == "Error" && e.Source.StartsWith("Watch", StringComparison.Ordinal)));
+        Assert.Single(Directory.GetFiles(Path.Combine(server.Data, "backups"), "*.backup"));
+    }
+
+    [Fact]
     public async Task A_copy_has_the_same_settings_and_its_own_process()
     {
         await using var server = await TestServer.StartAsync();

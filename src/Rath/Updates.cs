@@ -5,7 +5,7 @@ using ModernIIS.Becca;
 namespace ModernIIS.Rath;
 
 /// <summary>
-/// Asks GitHub once a day for the newest version. This is the only thing that Modern IIS asks the internet by itself.
+/// Asks GitHub once a day for the newest version. The server does the same when notifications are on.
 /// It sends nothing about this computer, and it can be turned off in the Help menu. Nothing is installed without a click.
 /// </summary>
 internal static class Updates

@@ -24,7 +24,7 @@
 - Recycling without lost requests: the new process takes over before the old one stops
 - Automatic recovery after a crash, with rapid-fail protection
 - Scheduled and memory-based recycling, health checks, and idle applications that sleep
-- Configuration history with undo, and encrypted backups that can be restored on another computer
+- Configuration history with undo, and encrypted backups, daily if you like, that can be restored on another computer
 
 **Reverse proxy**
 
@@ -52,6 +52,7 @@
 - Processor and memory use of each website, including the programs that it starts
 - Diagnostics that check the ports, application, domain name, certificate and firewall
 - Request logs in the IIS format, a status page, and notifications by e-mail or phone
+- Watches other servers, and warns about a full disk and new versions
 - Scheduled tasks and dynamic DNS
 
 ## Installation
@@ -215,7 +216,7 @@ Known limitations:
 
 ### Updates
 
-The manager checks for a new version once a day and shows it under **Components**. The check can be turned off in the **Help** menu. An update first verifies that the new version can read the existing configuration, makes a backup, and goes back to the previous version when the new one does not work.
+The manager checks for a new version once a day and shows it under **Components**. The check can be turned off in the **Help** menu. With notifications on, the server also checks once a day and sends a message. An update first verifies that the new version can read the existing configuration, makes a backup, and goes back to the previous version when the new one does not work.
 
 ### Behind another server
 

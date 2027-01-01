@@ -10,6 +10,10 @@ internal sealed partial class Supervisor
     private readonly HttpClient _outside = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromSeconds(20) };
     private readonly Notifier _notifier;
     private readonly DynamicDns _dns;
+    private readonly AddressWatch _watch;
+    private readonly DiskWatch _disks;
+    private readonly VersionWatch _versions;
+    private readonly DailyBackup _backup;
     private readonly TaskRunner _tasks;
     private readonly Sharing _sharing;
     private readonly SiteChecker _checker;
@@ -20,8 +24,8 @@ internal sealed partial class Supervisor
     private async Task RunChoresAsync(CancellationToken stop)
     {
         var before = TimeOnly.FromDateTime(DateTime.Now);
-        DateTimeOffset nextLook = DateTimeOffset.Now.AddSeconds(Math.Min(20, LookEvery.TotalSeconds)), nextPage = default;
-        Task messages = Task.CompletedTask, names = Task.CompletedTask, updates = Task.CompletedTask;
+        DateTimeOffset nextLook = DateTimeOffset.Now.AddSeconds(Math.Min(20, LookEvery.TotalSeconds)), nextPage = default, nextVisit = default, nextDisk = default;
+        Task messages = Task.CompletedTask, names = Task.CompletedTask, updates = Task.CompletedTask, visits = Task.CompletedTask, versions = Task.CompletedTask, backup = Task.CompletedTask;
         while (!stop.IsCancellationRequested)
         {
             try { await Task.Delay(TimeSpan.FromSeconds(5), stop); } catch (OperationCanceledException) { break; }
@@ -34,11 +38,15 @@ internal sealed partial class Supervisor
                 if (messages.IsCompleted) messages = Safely(_notifier.SendWaitingAsync);
                 if (names.IsCompleted) names = Safely(_dns.CheckAsync);
                 if (updates.IsCompleted && DateTimeOffset.Now > nextLook) { nextLook = DateTimeOffset.Now + LookEvery; updates = Safely(() => LookForUpdatesAsync(stop)); }
+                if (visits.IsCompleted && (DateTimeOffset.Now > nextVisit || _watch.HasNew)) { nextVisit = DateTimeOffset.Now + VisitEvery; visits = Safely(() => _watch.CheckAsync(stop)); }
+                if (versions.IsCompleted && Environment.IsPrivilegedProcess && _store.Current.Notifications is { IsOn: true, NewVersions: true }) versions = Safely(() => _versions.CheckAsync(DateTimeOffset.Now, Release.Own, stop));
+                if (backup.IsCompleted) backup = Safely(() => Task.Run(() => _backup.CheckAsync(DateTime.Now, stop), stop));
+                if (DateTimeOffset.Now > nextDisk) { nextDisk = DateTimeOffset.Now.AddMinutes(5); _disks.Check(DateTimeOffset.Now); }
                 if (_store.Current.StatusPage.On && DateTimeOffset.Now > nextPage) { nextPage = DateTimeOffset.Now.AddSeconds(30); _ = PublishAsync(); }
             }
             catch (Exception e) { Events.Warn("Karen", e.Message); }
         }
-        await Task.WhenAll(messages, names, updates);
+        await Task.WhenAll(messages, names, updates, visits, versions, backup);
 
         async Task Safely(Func<Task> work)
         {
@@ -52,6 +60,7 @@ internal sealed partial class Supervisor
 
     /// <summary>The tests cannot wait for minutes.</summary>
     private static readonly TimeSpan LookEvery = int.TryParse(Environment.GetEnvironmentVariable("MODERNIIS_LOOK_SECONDS"), out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan VisitEvery = LookEvery < TimeSpan.FromMinutes(1) ? LookEvery : TimeSpan.FromMinutes(1);
     private readonly Dictionary<int, string> _lookProblems = [];
 
     private async Task LookForUpdatesAsync(CancellationToken stop)
@@ -191,7 +200,8 @@ internal sealed partial class Supervisor
 
     public Task UpdateSettingsAsync(ServerSettings settings) => ChangeAsync(async config =>
     {
-        var next = config with { Notifications = settings.Notifications, DynamicDns = settings.DynamicDns, StatusPage = settings.StatusPage, SignInProviders = settings.SignInProviders };
+        var next = config with { Notifications = settings.Notifications, DynamicDns = settings.DynamicDns, StatusPage = settings.StatusPage, SignInProviders = settings.SignInProviders, Backups = settings.Backups, WatchedAddresses = settings.WatchedAddresses };
+        if (next.Backups.On && _secrets[Secrets.Backup] == "") throw new ConfigException("Choose a password for the daily backup.");
         if (next.DynamicDns != config.DynamicDns) _dns.Hurry();
         await ApplyAsync(next, "Changed the settings of the server");
     });
